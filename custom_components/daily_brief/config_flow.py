@@ -7,16 +7,16 @@ from homeassistant.core import callback
 from homeassistant.helpers import selector
 from homeassistant.util import dt as dt_util
 from .const import DOMAIN, MODULES, WEATHER_FIELDS, settings
-from .dates import origin
+from .dates import ICON_CHOICES, ICON_DEFAULTS, normalize_date, normalize_icon, origin
 
 MODULE_LABELS=dict(zip(MODULES,["日期及星期","天气信息","天气异常提醒","生活建议","纪念日","生日提醒","成长记录"]))
 FIELD_LABELS=dict(zip(WEATHER_FIELDS,["当前天气","今日预报","体感温度","湿度","风向风力","降雨提醒","降温提醒","PM2.5异常","紫外线异常","能见度异常","日出日落"]))
 WEEK_LABELS={str(i):f"星期{'一二三四五六日'[i]}" for i in range(7)}
 
-def choices(values,multiple=False):
+def choices(values,multiple=False,custom=False):
     return selector.SelectSelector(selector.SelectSelectorConfig(
         options=[{"value":k,"label":v} for k,v in values.items()],multiple=multiple,
-        mode=selector.SelectSelectorMode.DROPDOWN))
+        mode=selector.SelectSelectorMode.DROPDOWN,custom_value=custom))
 
 def optional(key, values, default=vol.UNDEFINED):
     value=values.get(key,default)
@@ -159,11 +159,18 @@ class DailyBriefOptionsFlow(config_entries.OptionsFlow):
             r={**r,**user_input}
             try:
                 if not r["name"].strip() or len(r["name"])>80: raise ValueError()
+                if r.get("calendar") != "lunar":
+                    r["date"]=normalize_date(r["date"])
                 start=origin(r)
                 if self.kind in ("growth","birthdays") and start>dt_util.now().date(): raise ValueError()
             except (KeyError,ValueError,TypeError):
                 errors["base"]="invalid_date"
             else:
+                try:
+                    r["icon"]=normalize_icon(r.get("icon",ICON_DEFAULTS[self.kind]))
+                except (ValueError,TypeError,AttributeError):
+                    errors["icon"]="invalid_icon"
+            if not errors:
                 r["name"]=r["name"].strip()
                 r.setdefault("id",uuid.uuid4().hex)
                 if r.get("calendar")!="lunar":
@@ -176,16 +183,17 @@ class DailyBriefOptionsFlow(config_entries.OptionsFlow):
         schema={
             vol.Required("name",default=r.get("name","")):str,
             vol.Required("enabled",default=r.get("enabled",True)):bool,
+            vol.Required("icon",default=r.get("icon",ICON_DEFAULTS[self.kind])):choices(ICON_CHOICES,custom=True),
         }
         if self.kind=="growth":
-            schema.update({vol.Required("date",default=r.get("date",dt_util.now().date().isoformat())):selector.DateSelector(),
+            schema.update({vol.Required("date",default=r.get("date","")):str,
                 vol.Required("age",default=r.get("age",True)):bool,
                 vol.Required("days",default=r.get("days",False)):bool,
                 vol.Required("weeks",default=r.get("weeks",False)):bool})
         else:
             schema.update({
                 vol.Required("calendar",default=r.get("calendar","solar")):choices({"solar":"公历","lunar":"农历"}),
-                optional("date",r):selector.DateSelector(),
+                optional("date",r):str,
                 optional("year",r):vol.All(vol.Coerce(int),vol.Range(min=1900,max=2099)),
                 optional("month",r):vol.All(vol.Coerce(int),vol.Range(min=1,max=12)),
                 optional("day",r):vol.All(vol.Coerce(int),vol.Range(min=1,max=30)),
