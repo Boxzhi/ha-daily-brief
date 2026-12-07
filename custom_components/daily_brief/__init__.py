@@ -6,8 +6,13 @@ from homeassistant.helpers.event import async_track_time_change
 from homeassistant.helpers.start import async_at_start
 from .const import DOMAIN
 from .runtime import BriefRuntime
+from .panel import setup_panel, register_panel, remove_panel
 
 PLATFORMS=["sensor","button"]
+
+async def async_setup(hass,config):
+    await setup_panel(hass)
+    return True
 
 async def async_setup_entry(hass:HomeAssistant,entry:ConfigEntry):
     runtime=BriefRuntime(hass,entry)
@@ -32,6 +37,7 @@ async def async_setup_entry(hass:HomeAssistant,entry:ConfigEntry):
         await runtime.tick(startup=True)
     entry.async_on_unload(async_at_start(hass,started))
     entry.async_on_unload(entry.add_update_listener(reload_entry))
+    register_panel(hass)
     return True
 
 async def reload_entry(hass,entry):
@@ -44,3 +50,6 @@ async def async_unload_entry(hass,entry):
     hass.services.async_remove(DOMAIN,"send")
     hass.data[DOMAIN].pop(entry.entry_id,None)
     return True
+
+async def async_remove_entry(hass,entry):
+    remove_panel(hass)

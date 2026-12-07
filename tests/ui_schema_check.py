@@ -24,3 +24,14 @@ def test_module_selector_contract():
     assert control.serialize()["selector"]["object"]["multiple"] is True
     values=[{"module":"weather"},{"module":"date"}]
     assert control(values)==values
+
+def test_panel_api_contract():
+    from custom_components.daily_brief.panel import (
+        ASSET, get_records, get_lunar_months, save_records, validate_record, revision,
+    )
+    assert ASSET.endswith(".js")
+    assert [handler._ws_command for handler in (get_records, validate_record, save_records, get_lunar_months)] == [
+        "daily_brief/records/get", "daily_brief/records/validate", "daily_brief/records/save", "daily_brief/calendar/lunar"
+    ]
+    assert revision([{"name": "A", "date": "2000-01-01"}]) == revision([{"date": "2000-01-01", "name": "A"}])
+    assert revision([{"name": "A"}, {"name": "B"}]) != revision([{"name": "B"}, {"name": "A"}])

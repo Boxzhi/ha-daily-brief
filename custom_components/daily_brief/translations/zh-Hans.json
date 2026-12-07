@@ -77,21 +77,21 @@
       },
       "anniversaries": {
         "title": "纪念日管理",
-        "description": "{validation}",
+        "description": "[打开日期选择及记录管理](/daily-brief-config) · 下方为原生兼容列表。\n\n{validation}",
         "data": {
           "records": "纪念日管理"
         }
       },
       "birthdays": {
         "title": "生日管理",
-        "description": "{validation}",
+        "description": "[打开日期选择及记录管理](/daily-brief-config) · 下方为原生兼容列表。\n\n{validation}",
         "data": {
           "records": "生日管理"
         }
       },
       "growth": {
         "title": "成长记录",
-        "description": "{validation}",
+        "description": "[打开日期选择及记录管理](/daily-brief-config) · 下方为原生兼容列表。\n\n{validation}",
         "data": {
           "records": "成长记录"
         }

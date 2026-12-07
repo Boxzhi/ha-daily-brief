@@ -120,3 +120,13 @@ def test_native_modules_order_and_selection():
     for invalid in [[{"module":"weather"}]*2,[{"module":"unknown"}]]:
         with pytest.raises(ValueError):
             normalize_modules(invalid,MODULES)
+
+def test_lunar_calendar_metadata():
+    from daily_brief.calendar_ui import lunar_months
+    months=lunar_months(2023,date(2023,3,22))
+    assert len(months)==13
+    leap=next(m for m in months if m["leap"])
+    assert leap["month"]==2 and leap["past_days"]==1
+    assert all(m["days"] in (29,30) for m in months)
+    assert all(0 <= m["past_days"] <= m["days"] for m in months)
+    assert len(lunar_months(2024,date(2025,1,1)))==12
