@@ -68,9 +68,9 @@
       },
       "record": {
         "title": "记录设置",
-        "description": "公历日期直接输入 YYYY-MM-DD 或 YYYY/M/D；农历填写农历年月日及是否闰月。图标可选择、输入自定义 Emoji 或选择不显示。",
+        "description": "公历日期直接输入 YYYY-MM-DD 或 YYYY/M/D；农历填写农历年月日及是否闰月。名称可直接包含 Emoji，不会自动添加图标。",
         "data": {
-          "name": "名称或昵称",
+          "name": "名称或昵称（可包含 Emoji）",
           "enabled": "启用",
           "date": "公历日期（直接输入）",
           "calendar": "日期类型",
@@ -83,8 +83,7 @@
           "mode": "展示方式",
           "age": "实际年龄",
           "days": "出生累计天数",
-          "weeks": "出生累计周数",
-          "icon": "消息图标（Emoji）"
+          "weeks": "出生累计周数"
         }
       },
       "notification": {
@@ -117,8 +116,7 @@
       "invalid_order": "请包含所有七个模块 ID，各出现一次。",
       "invalid_date": "请输入有效名称及日期，例如 YYYY-MM-DD。",
       "invalid_data": "附加参数必须是键值对象。",
-      "invalid_channel": "通知动作或参数无效。",
-      "invalid_icon": "请输入有效的单行图标，或选择不显示图标。"
+      "invalid_channel": "通知动作或参数无效。"
     },
     "abort": {
       "invalid_record": "记录不存在。",

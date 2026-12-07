@@ -58,22 +58,18 @@ def test_direct_date_entry():
         with pytest.raises(ValueError):
             normalize_date(value)
 
-def test_individual_record_icons():
+def test_names_without_automatic_icons():
     today=date(2025,1,1)
-    first={"name":"示例 A","date":"2000-01-01","icon":"💍"}
-    second={"name":"示例 B","date":"2000-01-01","icon":"none"}
-    assert family_lines("anniversaries",[first],today)[0].startswith("💍 示例 A ")
-    assert family_lines("anniversaries",[second],today)[0].startswith("示例 B ")
-    assert family_lines("anniversaries",[{"name":"旧记录","date":"2000-01-01"}],today)[0].startswith("❤️ ")
-    assert family_lines("birthdays",[first],today)[0].startswith("💍 ")
-    assert family_lines("growth",[first],today)[0].startswith("💍 ")
+    plain={"name":"示例 A","date":"2000-01-01"}
+    emoji={"name":"💍 示例 B","date":"2000-01-01"}
+    legacy={**plain,"icon":"❤️"}
+    for kind in ("anniversaries","birthdays","growth"):
+        assert family_lines(kind,[plain],today)[0].startswith("示例 A ")
+        assert family_lines(kind,[emoji],today)[0].startswith("💍 示例 B ")
+        assert family_lines(kind,[legacy],today)==family_lines(kind,[plain],today)
     for mode in ("countdown","anniversary","both"):
-        assert any(line.startswith("💍 今天") for line in family_lines("anniversaries",[{**first,"mode":mode}],today))
-
-def test_icon_validation():
-    from daily_brief.dates import normalize_icon
-    import pytest
-    assert normalize_icon(" 👨‍👩‍👧 ")=="👨‍👩‍👧"
-    assert normalize_icon("")=="none"
-    with pytest.raises(ValueError):
-        normalize_icon("a\nb")
+        lines=family_lines("anniversaries",[{**plain,"mode":mode}],today)
+        assert "今天是示例 A" in lines
+        assert all("❤️" not in line for line in lines)
+    upcoming={"name":"🎂 示例","date":"2000-01-20","remind_days":30}
+    assert family_lines("birthdays",[upcoming],today)==["距离🎂 示例生日还有 19 天"]
