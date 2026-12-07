@@ -29,7 +29,7 @@ async def async_setup_entry(hass:HomeAssistant,entry:ConfigEntry):
     await hass.config_entries.async_forward_entry_setups(entry,PLATFORMS)
     entry.async_on_unload(async_track_time_change(hass,runtime.tick,second=0))
     async def started(_hass):
-        await runtime.tick()
+        await runtime.tick(startup=True)
     entry.async_on_unload(async_at_start(hass,started))
     entry.async_on_unload(entry.add_update_listener(reload_entry))
     return True

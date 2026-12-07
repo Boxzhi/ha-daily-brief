@@ -48,4 +48,4 @@ async def fetch_weather(hass, cfg, today):
         c = {}
     if not c and not d: return None
     return {"place":place,"current":c,"today":d,"previous":day_at(daily,(today-timedelta(days=1)).isoformat()),
-        "pm2_5":air.get("current",{}).get("pm2_5")}
+        "pm2_5":air.get("current",{}).get("pm2_5") if str(air.get("current",{}).get("time","")).startswith(today.isoformat()) else None}

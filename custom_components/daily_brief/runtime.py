@@ -103,7 +103,7 @@ class BriefRuntime:
             await self.store.async_save(self.meta)
             self.changed("dispatched")
 
-    async def tick(self,now=None):
+    async def tick(self,now=None,*,startup=False):
         cfg=self.cfg
         now=dt_util.now()
         if not cfg["auto"] or str(now.weekday()) not in cfg["weekdays"] or cfg["channel"]=="none":
@@ -111,5 +111,5 @@ class BriefRuntime:
         current=now.time().replace(second=0,microsecond=0)
         start=time.fromisoformat(cfg["send_time"]).replace(second=0)
         end=time.fromisoformat(cfg["catchup_until"]).replace(second=0)
-        if current==start or (cfg["catchup"] and start<current<=end and current.minute%5==0):
+        if current==start or (cfg["catchup"] and start<current<=end and (current.minute%5==0 or startup)):
             await self.send(automatic=True)

@@ -160,7 +160,7 @@ class DailyBriefOptionsFlow(config_entries.OptionsFlow):
             try:
                 if not r["name"].strip() or len(r["name"])>80: raise ValueError()
                 start=origin(r)
-                if self.kind=="growth" and start>dt_util.now().date(): raise ValueError()
+                if self.kind in ("growth","birthdays") and start>dt_util.now().date(): raise ValueError()
             except (KeyError,ValueError,TypeError):
                 errors["base"]="invalid_date"
             else:
@@ -220,7 +220,7 @@ class DailyBriefOptionsFlow(config_entries.OptionsFlow):
                 domain,_,service=action.partition(".")
                 msg=user_input["message_field"].strip()
                 title=user_input.get("title_field","").strip()
-                if not msg or msg==title or domain==DOMAIN or not self.hass.services.has_service(domain,service):
+                if not msg or msg==title or domain not in ("notify","script") or not self.hass.services.has_service(domain,service):
                     errors["base"]="invalid_channel"
                 elif self.channel=="script" and domain!="script":
                     errors["base"]="invalid_channel"

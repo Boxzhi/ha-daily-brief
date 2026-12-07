@@ -1,14 +1,19 @@
 {
   "domain": "daily_brief",
   "name": "Daily Brief",
+  "categories": [
+    "productivity_information",
+    "weather_alerts.forecasts",
+    "messaging_notifications"
+  ],
   "codeowners": [
     "@Boxzhi"
   ],
   "config_flow": true,
   "documentation": "https://github.com/Boxzhi/ha-daily-brief",
-  "issue_tracker": "https://github.com/Boxzhi/ha-daily-brief/issues",
   "integration_type": "service",
   "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/Boxzhi/ha-daily-brief/issues",
   "requirements": [
     "lunar-python==1.4.8"
   ],
