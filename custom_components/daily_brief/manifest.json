@@ -1,0 +1,16 @@
+{
+  "domain": "daily_brief",
+  "name": "Daily Brief",
+  "codeowners": [
+    "@Boxzhi"
+  ],
+  "config_flow": true,
+  "documentation": "https://github.com/Boxzhi/ha-daily-brief",
+  "issue_tracker": "https://github.com/Boxzhi/ha-daily-brief/issues",
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "requirements": [
+    "lunar-python==1.4.8"
+  ],
+  "version": "0.1.0"
+}

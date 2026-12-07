@@ -1,0 +1,129 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Daily Brief",
+        "description": "添加每日早报。所有个人信息均在本地配置。"
+      }
+    },
+    "abort": {
+      "already_configured": "集成已配置。"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Daily Brief 设置",
+        "menu_options": {
+          "basic": "基础设置",
+          "weather": "天气设置",
+          "anniversaries": "纪念日管理",
+          "birthdays": "生日管理",
+          "growth": "成长记录",
+          "modules": "消息模块管理",
+          "notification": "通知设置",
+          "preview": "消息预览"
+        }
+      },
+      "basic": {
+        "title": "基础设置",
+        "data": {
+          "auto": "自动推送",
+          "send_time": "推送时间（HA 系统时区）",
+          "weekdays": "推送日期",
+          "title": "消息标题",
+          "catchup": "错过后补发",
+          "catchup_until": "最晚补发时间"
+        }
+      },
+      "weather": {
+        "title": "天气设置",
+        "data": {
+          "use_home": "使用 HA 家庭位置",
+          "latitude": "纬度",
+          "longitude": "经度",
+          "place": "地区显示名称（可选）",
+          "weather_fields": "天气字段"
+        }
+      },
+      "modules": {
+        "title": "消息模块",
+        "description": "可调整顺序：date（日期）、weather（天气）、alerts（异常）、advice（建议）、anniversaries（纪念日）、birthdays（生日）、growth（成长记录）。",
+        "data": {
+          "enabled": "启用",
+          "order": "模块顺序（逗号分隔）"
+        }
+      },
+      "records": {
+        "title": "{category}",
+        "description": "已配置 {count} 条记录。",
+        "data": {
+          "operation": "操作",
+          "record": "选择记录"
+        }
+      },
+      "delete": {
+        "title": "删除记录",
+        "description": "确认删除 {name}？"
+      },
+      "record": {
+        "title": "记录设置",
+        "description": "公历只填写公历日期；农历填写农历年月日及是否闰月。",
+        "data": {
+          "name": "名称或昵称",
+          "enabled": "启用",
+          "date": "公历日期",
+          "calendar": "日期类型",
+          "year": "农历年份",
+          "month": "农历月份",
+          "day": "农历日期",
+          "leap": "农历闰月",
+          "remind_days": "提前提醒天数",
+          "show_age": "生日当天显示年龄",
+          "mode": "展示方式",
+          "age": "实际年龄",
+          "days": "出生累计天数",
+          "weeks": "出生累计周数"
+        }
+      },
+      "notification": {
+        "title": "通知方式",
+        "data": {
+          "channel": "通知方式"
+        }
+      },
+      "channel": {
+        "title": "通知参数",
+        "description": "可选择通知实体或已有脚本。动作可通过开发者工具确认；附加参数不应包含消息正文。",
+        "data": {
+          "notify_entities": "通知实体",
+          "include_title": "传递标题",
+          "notification_action": "通知动作（domain.service）",
+          "message_field": "消息参数名称",
+          "title_field": "标题参数名称（空白不传）",
+          "notification_data": "附加参数（对象）"
+        }
+      },
+      "preview": {
+        "title": "消息预览",
+        "description": "{message}"
+      }
+    },
+    "error": {
+      "invalid_settings": "请选择推送日期并填写标题。",
+      "invalid_time": "补发截止时间不能早于推送时间。",
+      "coordinates_required": "请填写有效经纬度，或使用 HA 家庭位置。",
+      "invalid_order": "请包含所有七个模块 ID，各出现一次。",
+      "invalid_date": "请输入有效名称及日期。",
+      "invalid_data": "附加参数必须是键值对象。",
+      "invalid_channel": "通知动作或参数无效。"
+    },
+    "abort": {
+      "invalid_record": "记录不存在。",
+      "no_actions": "没有可用脚本。",
+      "preview_closed": "预览已结束。",
+      "not_loaded": "集成尚未加载。",
+      "preview_failed": "生成预览失败。"
+    }
+  }
+}

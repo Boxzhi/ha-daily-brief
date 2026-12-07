@@ -1,0 +1,6 @@
+generate:
+  name: Generate brief
+  description: Generate and return today's briefing without sending.
+send:
+  name: Send brief
+  description: Generate and dispatch a briefing immediately. Manual sends can repeat.
