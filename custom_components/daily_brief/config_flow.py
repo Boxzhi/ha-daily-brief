@@ -1,13 +1,13 @@
 """UI setup and options; every personal value is entered locally."""
-from datetime import date, time
-import uuid
+from datetime import time
 import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.core import callback
 from homeassistant.helpers import selector
 from homeassistant.util import dt as dt_util
 from .const import DOMAIN, MODULES, WEATHER_FIELDS, settings
-from .dates import normalize_date, origin
+from .record_config import (RecordValidationError, module_selection, normalize_modules,
+                            normalize_records, record_view)
 
 MODULE_LABELS=dict(zip(MODULES,["日期及星期","天气信息","天气异常提醒","生活建议","纪念日","生日提醒","成长记录"]))
 FIELD_LABELS=dict(zip(WEATHER_FIELDS,["当前天气","今日预报","体感温度","湿度","风向风力","降雨提醒","降温提醒","PM2.5异常","紫外线异常","能见度异常","日出日落"]))
@@ -25,6 +25,47 @@ def optional(key, values, default=vol.UNDEFINED):
 def form(schema):
     return vol.Schema(schema)
 
+def object_field(field_selector, label, *, required=True, default=vol.UNDEFINED):
+    field = {"selector": field_selector, "label": label, "required": required}
+    if default is not vol.UNDEFINED:
+        field["default"] = default
+    return field
+
+def record_selector(kind):
+    """HA 2026.12 native structured list; multiple items are draggable."""
+    text = selector.TextSelector
+    boolean = selector.BooleanSelector
+    fields = {
+        "name": object_field(text(), "名称或昵称（可包含 Emoji）"),
+        "enabled": object_field(boolean(), "启用", default=True),
+    }
+    if kind != "growth":
+        fields["calendar"] = object_field(choices({"solar":"公历","lunar":"农历"}), "日期类型", default="solar")
+    fields["date"] = object_field(text(), "日期（YYYY-MM-DD 或 YYYY/M/D）")
+    if kind == "growth":
+        fields.update({
+            "age": object_field(boolean(), "实际年龄", default=True),
+            "days": object_field(boolean(), "出生累计天数", default=False),
+            "weeks": object_field(boolean(), "出生累计周数", default=False),
+        })
+    else:
+        fields["leap"] = object_field(boolean(), "农历闰月（仅农历有效）", default=False)
+        fields["remind_days"] = object_field(
+            selector.NumberSelector(selector.NumberSelectorConfig(min=0,max=365,step=1,mode=selector.NumberSelectorMode.BOX)),
+            "提前提醒天数", default=30 if kind=="birthdays" else 365)
+        if kind == "birthdays":
+            fields["show_age"] = object_field(boolean(), "生日当天显示年龄", default=False)
+        else:
+            fields["mode"] = object_field(choices({"elapsed":"累计天数","countdown":"倒计时","both":"累计与倒计时","anniversary":"仅当天提醒"}), "展示方式", default="elapsed")
+    # No 'reorder' flag is needed or accepted by this Core version.
+    return selector.ObjectSelector({"fields":fields,"multiple":True,"label_field":"name","description_field":"date"})
+
+def module_selector():
+    return selector.ObjectSelector({
+        "multiple":True,"label_field":"module",
+        "fields":{"module":object_field(choices(MODULE_LABELS),"消息模块")}
+    })
+
 class DailyBriefConfigFlow(config_entries.ConfigFlow,domain=DOMAIN):
     VERSION=1
     async def async_step_user(self,user_input=None):
@@ -41,10 +82,6 @@ class DailyBriefConfigFlow(config_entries.ConfigFlow,domain=DOMAIN):
 
 class DailyBriefOptionsFlow(config_entries.OptionsFlow):
     def __init__(self):
-        self.kind=None
-        self.record=None
-        self.index=None
-        self.operation=None
         self.channel=None
 
     @property
@@ -94,112 +131,46 @@ class DailyBriefOptionsFlow(config_entries.OptionsFlow):
 
     async def async_step_modules(self,user_input=None):
         cfg=self.cfg
+        values=module_selection(cfg)
+        errors={}
         if user_input is not None:
-            enabled=user_input["enabled"]
-            ordered=user_input["order"].replace("，",",").replace(" ","").split(",")
-            if len(ordered)==len(MODULES) and set(ordered)==set(MODULES):
-                return self.save({"modules":[k for k in ordered if k in enabled],"module_order":ordered})
-            cfg={**cfg,"modules":enabled}
-            errors={"order":"invalid_order"}
-        else: errors={}
-        order=cfg.get("module_order",MODULES)
+            values=user_input.get("modules", [])
+            try:
+                result=normalize_modules(values,cfg.get("module_order",MODULES))
+            except ValueError:
+                errors["modules"]="invalid_order"
+            else:
+                return self.save(result)
         return self.async_show_form(step_id="modules",errors=errors,data_schema=form({
-            vol.Required("enabled",default=cfg["modules"]):choices(MODULE_LABELS,True),
-            vol.Required("order",default=",".join(order)):str,
+            vol.Optional("modules",default=values):module_selector(),
         }))
 
     async def async_step_anniversaries(self,user_input=None):
-        self.kind="anniversaries"
-        return await self.async_step_records()
+        return await self._records("anniversaries",user_input)
+
     async def async_step_birthdays(self,user_input=None):
-        self.kind="birthdays"
-        return await self.async_step_records()
+        return await self._records("birthdays",user_input)
+
     async def async_step_growth(self,user_input=None):
-        self.kind="growth"
-        return await self.async_step_records()
+        return await self._records("growth",user_input)
 
-    async def async_step_records(self,user_input=None):
-        records=self.cfg[self.kind]
-        if user_input is not None:
-            self.operation=user_input["operation"]
-            if self.operation=="add":
-                self.index=None
-                self.record={}
-                return await self.async_step_record()
-            self.index=int(user_input["record"])
-            if not 0<=self.index<len(records): return self.async_abort(reason="invalid_record")
-            self.record=dict(records[self.index])
-            if self.operation=="edit": return await self.async_step_record()
-            if self.operation=="delete": return await self.async_step_delete()
-            target=self.index+(-1 if self.operation=="up" else 1)
-            if 0<=target<len(records):
-                records=list(records)
-                records[self.index],records[target]=records[target],records[self.index]
-            return self.save({self.kind:records})
-        actions={"add":"添加"}
-        if records: actions.update(edit="编辑",delete="删除",up="上移",down="下移")
-        schema={vol.Required("operation",default="add"):choices(actions)}
-        if records:
-            schema[vol.Required("record",default="0")]=choices({str(i):r["name"] for i,r in enumerate(records)})
-        return self.async_show_form(step_id="records",data_schema=form(schema),
-            description_placeholders={"category":{"anniversaries":"纪念日","birthdays":"生日","growth":"成长记录"}[self.kind],"count":str(len(records))})
-
-    async def async_step_delete(self,user_input=None):
-        if user_input is not None:
-            records=list(self.cfg[self.kind])
-            del records[self.index]
-            return self.save({self.kind:records})
-        return self.async_show_form(step_id="delete",data_schema=form({}),
-            description_placeholders={"name":self.record["name"]})
-
-    async def async_step_record(self,user_input=None):
-        r=self.record
+    async def _records(self,kind,user_input):
+        previous=self.cfg[kind]
+        values=[record_view(kind,record) for record in previous]
         errors={}
+        row=""
         if user_input is not None:
-            r={**r,**user_input}
+            values=user_input.get("records", [])
             try:
-                if not r["name"].strip() or len(r["name"])>80: raise ValueError()
-                if r.get("calendar") != "lunar":
-                    r["date"]=normalize_date(r["date"])
-                start=origin(r)
-                if self.kind in ("growth","birthdays") and start>dt_util.now().date(): raise ValueError()
-            except (KeyError,ValueError,TypeError):
-                errors["base"]="invalid_date"
-            if not errors:
-                r["name"]=r["name"].strip()
-                r.pop("icon",None)
-                r.setdefault("id",uuid.uuid4().hex)
-                if r.get("calendar")!="lunar":
-                    for key in ("year","month","day","leap"): r.pop(key,None)
-                else: r.pop("date",None)
-                records=list(self.cfg[self.kind])
-                if self.index is None: records.append(r)
-                else: records[self.index]=r
-                return self.save({self.kind:records})
-        schema={
-            vol.Required("name",default=r.get("name","")):str,
-            vol.Required("enabled",default=r.get("enabled",True)):bool,
-        }
-        if self.kind=="growth":
-            schema.update({vol.Required("date",default=r.get("date","")):str,
-                vol.Required("age",default=r.get("age",True)):bool,
-                vol.Required("days",default=r.get("days",False)):bool,
-                vol.Required("weeks",default=r.get("weeks",False)):bool})
-        else:
-            schema.update({
-                vol.Required("calendar",default=r.get("calendar","solar")):choices({"solar":"公历","lunar":"农历"}),
-                optional("date",r):str,
-                optional("year",r):vol.All(vol.Coerce(int),vol.Range(min=1900,max=2099)),
-                optional("month",r):vol.All(vol.Coerce(int),vol.Range(min=1,max=12)),
-                optional("day",r):vol.All(vol.Coerce(int),vol.Range(min=1,max=30)),
-                vol.Required("leap",default=r.get("leap",False)):bool,
-                vol.Required("remind_days",default=r.get("remind_days",30 if self.kind=="birthdays" else 365)):vol.All(vol.Coerce(int),vol.Range(min=0,max=365)),
-            })
-            if self.kind=="birthdays":
-                schema[vol.Required("show_age",default=r.get("show_age",False))]=bool
+                records=normalize_records(kind,values,previous,dt_util.now().date())
+            except RecordValidationError as exc:
+                errors["records"]="invalid_records"
+                row=f"第 {exc.index} 条记录：请检查名称、日期及提醒设置。"
             else:
-                schema[vol.Required("mode",default=r.get("mode","elapsed"))]=choices({"elapsed":"累计天数","countdown":"倒计时","both":"累计与倒计时","anniversary":"仅当天提醒"})
-        return self.async_show_form(step_id="record",errors=errors,data_schema=form(schema))
+                return self.save({kind:records})
+        return self.async_show_form(step_id=kind,errors=errors,
+            data_schema=form({vol.Optional("records",default=values):record_selector(kind)}),
+            description_placeholders={"validation":row})
 
     async def async_step_notification(self,user_input=None):
         if user_input is not None:

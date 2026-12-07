@@ -73,3 +73,50 @@ def test_names_without_automatic_icons():
         assert all("❤️" not in line for line in lines)
     upcoming={"name":"🎂 示例","date":"2000-01-20","remind_days":30}
     assert family_lines("birthdays",[upcoming],today)==["距离🎂 示例生日还有 19 天"]
+
+def test_native_records_preserve_order_and_values():
+    from daily_brief.record_config import record_view, normalize_records
+    previous=[{"id":"a","name":"示例甲","calendar":"solar","date":"2000-01-01","mode":"elapsed","enabled":True},
+              {"id":"b","name":"💍 示例乙","calendar":"lunar","year":2024,"month":1,"day":1,"leap":False,"mode":"both","remind_days":7}]
+    view=[record_view("anniversaries",r) for r in previous]
+    assert all("id" not in r and "icon" not in r for r in view)
+    result=normalize_records("anniversaries",list(reversed(view)),previous,date(2025,1,1))
+    assert [r["id"] for r in result]==["b","a"]
+    assert result[0]["calendar"]=="lunar" and result[0]["month"]==1 and result[0]["mode"]=="both"
+    assert result[1]["date"]=="2000-01-01"
+    assert normalize_records("anniversaries",[],previous,date(2025,1,1))==[]
+
+def test_native_records_edit_add_and_delete():
+    from daily_brief.record_config import record_view, normalize_records
+    previous=[{"id":"a","name":"示例","date":"2000-01-01","age":True}]
+    value=record_view("growth",previous[0])
+    value["date"]="2000/2/3"
+    result=normalize_records("growth",[value,{"name":"新增","date":"2024-2-29"}],previous,date(2025,1,1))
+    assert result[0]["id"]=="a" and result[0]["date"]=="2000-02-03"
+    assert result[1]["id"]!="a" and result[1]["date"]=="2024-02-29"
+
+def test_native_records_validation():
+    import pytest
+    from daily_brief.record_config import normalize_records, RecordValidationError
+    for kind,record in [
+        ("growth",{"name":"示例","date":"2026-01-01"}),
+        ("birthdays",{"name":"示例","date":"2023-02-29"}),
+        ("anniversaries",{"name":"示例","date":"2024-13-01","calendar":"lunar"}),
+        ("birthdays",{"name":"示例","date":"2000-01-01","remind_days":2.5}),
+    ]:
+        with pytest.raises(RecordValidationError) as exc:
+            normalize_records(kind,[record],[],date(2025,1,1))
+        assert exc.value.index==1
+
+def test_native_modules_order_and_selection():
+    import pytest
+    from daily_brief.record_config import module_selection, normalize_modules
+    from daily_brief.const import MODULES
+    result=normalize_modules([{"module":"growth"},{"module":"date"}],MODULES)
+    assert result["modules"]==["growth","date"]
+    assert set(result["module_order"])==set(MODULES)
+    assert module_selection(result)==[{"module":"growth"},{"module":"date"}]
+    assert normalize_modules([],MODULES)["modules"]==[]
+    for invalid in [[{"module":"weather"}]*2,[{"module":"unknown"}]]:
+        with pytest.raises(ValueError):
+            normalize_modules(invalid,MODULES)
