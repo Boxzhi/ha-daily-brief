@@ -67,7 +67,7 @@ def module_selector():
     })
 
 class DailyBriefConfigFlow(config_entries.ConfigFlow,domain=DOMAIN):
-    VERSION=1
+    VERSION=2
     async def async_step_user(self,user_input=None):
         await self.async_set_unique_id(DOMAIN)
         self._abort_if_unique_id_configured()
@@ -91,8 +91,7 @@ class DailyBriefOptionsFlow(config_entries.OptionsFlow):
         return self.async_create_entry(title="",data={**self.config_entry.options,**values})
 
     async def async_step_init(self,user_input=None):
-        return self.async_show_menu(step_id="init",menu_options=[
-            "basic","weather","anniversaries","birthdays","growth","modules","notification","preview"])
+        return self.async_abort(reason="use_config_panel")
 
     async def async_step_basic(self,user_input=None):
         cfg=self.cfg

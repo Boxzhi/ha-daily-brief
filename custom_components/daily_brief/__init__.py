@@ -4,7 +4,8 @@ from homeassistant.core import HomeAssistant, SupportsResponse
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_track_time_change
 from homeassistant.helpers.start import async_at_start
-from .const import DOMAIN
+from .const import DOMAIN, settings
+from .profiles import migrate
 from .runtime import BriefRuntime
 from .panel import setup_panel, register_panel, remove_panel
 
@@ -12,6 +13,14 @@ PLATFORMS=["sensor","button"]
 
 async def async_setup(hass,config):
     await setup_panel(hass)
+    return True
+
+async def async_migrate_entry(hass,entry):
+    if entry.version>2:
+        return False
+    if entry.version==1:
+        cfg=migrate(settings(entry))
+        hass.config_entries.async_update_entry(entry,options={**entry.options,**cfg},version=2)
     return True
 
 async def async_setup_entry(hass:HomeAssistant,entry:ConfigEntry):
@@ -25,10 +34,10 @@ async def async_setup_entry(hass:HomeAssistant,entry:ConfigEntry):
                 raise HomeAssistantError("Administrator required")
     async def generate(call):
         await admin(call)
-        return await runtime.preview()
+        return await runtime.preview(call.data.get("profile_id"),call.data.get("recipient_id"))
     async def send(call):
         await admin(call)
-        await runtime.send()
+        await runtime.send(profile_id=call.data.get("profile_id"),recipient_id=call.data.get("recipient_id"))
     hass.services.async_register(DOMAIN,"generate",generate,supports_response=SupportsResponse.ONLY)
     hass.services.async_register(DOMAIN,"send",send)
     await hass.config_entries.async_forward_entry_setups(entry,PLATFORMS)

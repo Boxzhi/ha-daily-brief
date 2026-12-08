@@ -111,7 +111,8 @@
       "no_actions": "没有可用脚本。",
       "preview_closed": "预览已结束。",
       "not_loaded": "集成尚未加载。",
-      "preview_failed": "生成预览失败。"
+      "preview_failed": "生成预览失败。",
+      "use_config_panel": "请使用集成配置中心管理接收人、通知方案及个人记录：/daily-brief-config"
     }
   }
 }

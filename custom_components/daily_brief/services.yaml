@@ -1,6 +1,20 @@
 generate:
   name: Generate brief
-  description: Generate and return today's briefing without sending.
+  description: Return a recipient-specific briefing or separate messages.
+  fields:
+    profile_id:
+      selector:
+        text:
+    recipient_id:
+      selector:
+        text:
 send:
   name: Send brief
-  description: Generate and dispatch a briefing immediately. Manual sends can repeat.
+  description: Dispatch a profile or a selected recipient immediately.
+  fields:
+    profile_id:
+      selector:
+        text:
+    recipient_id:
+      selector:
+        text:

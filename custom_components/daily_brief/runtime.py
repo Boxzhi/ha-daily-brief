@@ -1,7 +1,8 @@
-"""Scheduling and delivery. Only metadata is persisted."""
+"""Independent dispatch, shared location weather, persistent attempt ledger."""
 import asyncio
-from datetime import time
+from datetime import time, datetime, timedelta
 import logging
+from uuid import uuid4
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.dispatcher import async_dispatcher_send
@@ -9,6 +10,7 @@ from homeassistant.util import dt as dt_util
 from .const import DOMAIN, settings
 from .formatter import render
 from .weather import fetch_weather
+from .profiles import migrate, profile_for, targets_for, recipient_config, LEGACY, DEFAULT_PROFILE
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -19,9 +21,10 @@ class BriefRuntime:
         self.meta={}
         self.lock=asyncio.Lock()
         self.status="idle"
+        self.weather_cache={}
 
     @property
-    def cfg(self): return settings(self.entry)
+    def cfg(self): return migrate(settings(self.entry))
 
     @property
     def signal(self): return f"{DOMAIN}_{self.entry.entry_id}"
@@ -29,87 +32,197 @@ class BriefRuntime:
     async def load(self):
         self.meta=await self.store.async_load() or {}
         self.status=self.meta.get("status","idle")
+        ledger=self.meta.setdefault("attempts",{})
+        self.meta.setdefault("history",[])
+        if self.meta.get("attempt_day") and not self.meta.get("migrated_attempt"):
+            day=self.meta["attempt_day"]
+            ledger[self.key(DEFAULT_PROFILE,LEGACY,day)]=self.meta.get("status","delivery_unknown")
+            self.meta["migrated_attempt"]=True
+        for key,value in list(ledger.items()):
+            if value=="sending": ledger[key]="delivery_unknown"
         if self.status=="sending": self.status="delivery_unknown"
+        self.meta["status"]=self.status
+        self.prune()
+        await self.store.async_save(self.meta)
+
+    @staticmethod
+    def key(profile,recipient,day): return f"{profile}|{recipient}|{day}"
+
+    def prune(self):
+        now=dt_util.now()
+        cutoff=(now.date()-timedelta(days=2)).isoformat()
+        self.meta["attempts"]={k:v for k,v in self.meta["attempts"].items() if k.rsplit("|",1)[-1]>=cutoff}
+        history_cutoff=(now-timedelta(days=self.cfg.get("history_days",30))).isoformat()
+        self.meta["history"]=[r for r in self.meta["history"] if r["time"]>=history_cutoff][-2000:]
 
     def changed(self,status):
         self.status=status
+        self.meta["status"]=status
         async_dispatcher_send(self.hass,self.signal)
 
-    async def generate(self):
-        cfg=self.cfg
+    def location(self,cfg,recipient):
+        mode=recipient.get("location_mode","default")
+        def fixed(kind):
+            if kind=="none": return None
+            if kind=="home":
+                return dict(use_home=True,place=recipient.get("place",""))
+            if kind=="custom":
+                return dict(use_home=False,latitude=recipient["latitude"],longitude=recipient["longitude"],place=recipient.get("place",""))
+            return dict(use_home=cfg["use_home"],latitude=cfg.get("latitude"),longitude=cfg.get("longitude"),place=recipient.get("place") or cfg.get("place",""))
+        if mode!="entity": return fixed(mode)
+        state=self.hass.states.get(recipient.get("location_entity",""))
+        if state and state.state not in ("unknown","unavailable"):
+            lat,lon=state.attributes.get("latitude"),state.attributes.get("longitude")
+            stamp=getattr(state,"last_reported",state.last_updated)
+            if isinstance(lat,(int,float)) and isinstance(lon,(int,float)) and -90<=lat<=90 and -180<=lon<=180 and dt_util.now()-stamp<=timedelta(minutes=cfg.get("location_max_minutes",120)):
+                return dict(use_home=False,latitude=lat,longitude=lon,place=recipient.get("place") or state.attributes.get("friendly_name","当地"))
+        return fixed(recipient.get("fallback_mode","default"))
+
+    async def weather(self,cfg,profile,recipient,today):
+        if not set(profile["modules"]) & {"weather","alerts","advice"}: return None
+        loc=self.location(cfg,recipient)
+        if loc is None: return None
+        lat=self.hass.config.latitude if loc["use_home"] else loc["latitude"]
+        lon=self.hass.config.longitude if loc["use_home"] else loc["longitude"]
+        if lat is None or lon is None: return None
+        key=(round(lat,4),round(lon,4),today.isoformat())
+        now=dt_util.now()
+        cached=self.weather_cache.get(key)
+        if cached and (now-cached[0]).total_seconds()<cfg.get("weather_cache_minutes",15)*60:
+            data=cached[1]
+        else:
+            try:
+                data=await fetch_weather(self.hass,{**cfg,**loc,"modules":["weather","alerts"],"weather_fields":["air"]},today)
+            except Exception:
+                data=None
+            if data:
+                self.weather_cache={k:v for k,v in self.weather_cache.items() if (now-v[0]).total_seconds()<3600}
+                self.weather_cache[key]=(now,data)
+        return dict(data,place=loc["place"] or (self.hass.config.location_name if loc["use_home"] else "当地")) if data else None
+
+    async def generate_one(self,cfg,profile,recipient):
         today=dt_util.now().date()
-        weather=await fetch_weather(self.hass,cfg,today) if any(k in cfg["modules"] for k in ("weather","alerts","advice")) else None
-        message=render(today,weather,cfg)
+        merged=recipient_config(cfg,profile,recipient)
+        weather=await self.weather(cfg,profile,recipient,today)
+        if self.location(cfg,recipient) is None:
+            merged["modules"]=[k for k in merged["modules"] if k not in ("weather","alerts","advice")]
+        message=render(today,weather,merged)
         self.meta["last_generated"]=dt_util.now().isoformat()
         await self.store.async_save(self.meta)
         async_dispatcher_send(self.hass,self.signal)
-        return {"title":cfg["title"],"message":message}
+        return dict(title=profile["title"],message=message,recipient_id=recipient["id"],profile_id=profile["id"])
 
-    async def preview(self):
-        async with self.lock:
-            return await self.generate()
-
-    async def deliver(self, brief):
+    async def generate(self,profile_id=None,recipient_id=None):
         cfg=self.cfg
-        channel=cfg["channel"]
+        profile=profile_for(cfg,profile_id)
+        if not profile: raise HomeAssistantError("Notification profile not found")
+        recipients=targets_for(cfg,profile,recipient_id)
+        if not recipients:
+            if recipient_id: raise HomeAssistantError("Recipient is not enabled in profile")
+            # An unconfigured installation can preview date/weather only; never expose private records.
+            if not cfg["recipients"]:
+                return await self.generate_one(cfg,profile,dict(id="",location_mode="default",enabled=True))
+            raise HomeAssistantError("No enabled recipients")
+        messages=[await self.generate_one(cfg,profile,r) for r in recipients]
+        return messages[0] if len(messages)==1 else {"messages":messages}
+
+    async def preview(self,profile_id=None,recipient_id=None):
+        async with self.lock:
+            return await self.generate(profile_id,recipient_id)
+
+    async def deliver(self,brief,recipient,event_key,ttl):
+        channel=recipient["channel"]
         if channel=="none": raise HomeAssistantError("Notification channel is not configured")
-        data=dict(cfg.get("notification_data",{}))
+        data=dict(recipient.get("notification_data",{}))
         if channel=="entity":
             domain,service="notify","send_message"
             data["message"]=brief["message"]
-            if cfg.get("include_title",True): data["title"]=brief["title"]
-            target={"entity_id":cfg["notify_entities"]}
+            if recipient.get("include_title",True): data["title"]=brief["title"]
+            target={"entity_id":recipient["notify_entities"]}
         else:
-            domain,service=cfg["notification_action"].split(".",1)
-            data[cfg.get("message_field","message")]=brief["message"]
-            if cfg.get("title_field","title"):
-                data[cfg.get("title_field","title")]=brief["title"]
+            domain,service=recipient["notification_action"].split(".",1)
+            data[recipient.get("message_field","message")]=brief["message"]
+            if recipient.get("title_field","title"):
+                data[recipient.get("title_field","title")]=brief["title"]
             target=None
+            field=recipient.get("target_field")
+            if field:
+                value=recipient.get("target_value","").strip()
+                if not value: raise HomeAssistantError("Empty notification target")
+                data[field]=value
+            elif not recipient.get("legacy") and not recipient.get("dedicated"):
+                raise HomeAssistantError("Recipient routing is not configured")
+            if recipient.get("event_key_field"): data[recipient["event_key_field"]]=event_key
+            if recipient.get("ttl_field"): data[recipient["ttl_field"]]=ttl
         if not self.hass.services.has_service(domain,service):
             raise HomeAssistantError("Notification action is unavailable")
         await self.hass.services.async_call(domain,service,data,target=target,blocking=True)
 
-    async def send(self,automatic=False):
+    async def send(self,automatic=False,profile_id=None,recipient_id=None):
         async with self.lock:
-            today=dt_util.now().date().isoformat()
-            if automatic and self.meta.get("attempt_day")==today:
-                return
-            if self.cfg["channel"]=="none":
+            cfg=self.cfg
+            profile=profile_for(cfg,profile_id)
+            if not profile or not profile["enabled"]:
+                if automatic: return
+                raise HomeAssistantError("Notification profile is disabled or missing")
+            recipients=targets_for(cfg,profile,recipient_id)
+            if not recipients:
                 self.changed("not_configured")
-                if not automatic: raise HomeAssistantError("Configure a notification channel first")
+                if not automatic: raise HomeAssistantError("Configure an enabled recipient first")
                 return
-            try:
-                brief=await self.generate()
-                if not brief["message"]: raise HomeAssistantError("No enabled message content")
-            except Exception as exc:
-                self.changed("generation_failed")
-                _LOGGER.warning("Daily Brief generation failed (%s)",type(exc).__name__)
-                if not automatic: raise HomeAssistantError("Daily Brief generation failed") from None
-                return
-            # Persist before invoking external service. Ambiguous outcomes are never auto-retried.
-            self.meta.update(attempt_day=today,status="sending")
-            await self.store.async_save(self.meta)
-            self.changed("sending")
-            try:
-                await self.deliver(brief)
-            except Exception as exc:
-                self.meta["status"]="delivery_unknown"
+            now=dt_util.now()
+            day=now.date().isoformat()
+            results=[]
+            self.prune()
+            for recipient in recipients:
+                key=self.key(profile["id"],recipient["id"],day)
+                # Preserve old broadcast's daily attempt on migration day, even after splitting the group.
+                if automatic and (key in self.meta["attempts"] or (profile["id"]==DEFAULT_PROFILE and self.meta.get("attempt_day")==day)):
+                    continue
+                try:
+                    brief=await self.generate_one(cfg,profile,recipient)
+                    if not brief["message"]: raise HomeAssistantError("No enabled message content")
+                    if not self.hass.services.has_service(*(recipient["notification_action"].split(".",1) if recipient["channel"] in ("script","action") else ("notify","send_message"))):
+                        raise HomeAssistantError("Notification action is unavailable")
+                except Exception:
+                    results.append(dict(recipient_id=recipient["id"],status="generation_failed"))
+                    continue
+                event_key=f"daily_brief|{key}" if automatic else f"daily_brief|manual|{uuid4().hex}"
+                deadline=now.replace(hour=time.fromisoformat(profile["catchup_until"]).hour,minute=time.fromisoformat(profile["catchup_until"]).minute,second=0,microsecond=0)
+                ttl=max(1,min(86400,int((deadline-dt_util.now()).total_seconds()))) if automatic and profile["catchup"] else 10800
+                # Record an attempt before external dispatch; never auto-retry ambiguous results.
+                if automatic: self.meta["attempts"][key]="sending"
+                self.changed("sending")
                 await self.store.async_save(self.meta)
-                self.changed("delivery_unknown")
-                _LOGGER.warning("Daily Brief notification action failed (%s)",type(exc).__name__)
-                if not automatic: raise HomeAssistantError("Notification action failed; verify recipient before retrying") from None
-                return
-            self.meta.update(last_dispatched=dt_util.now().isoformat(),status="dispatched")
-            await self.store.async_save(self.meta)
-            self.changed("dispatched")
+                try:
+                    await self.deliver(brief,recipient,event_key,ttl)
+                except Exception as exc:
+                    status="delivery_unknown"
+                    _LOGGER.warning("Daily Brief notification action failed (%s)",type(exc).__name__)
+                else:
+                    status="dispatched"
+                    self.meta["last_dispatched"]=dt_util.now().isoformat()
+                if automatic: self.meta["attempts"][key]=status
+                record=dict(profile_id=profile["id"],recipient_id=recipient["id"],time=dt_util.now().isoformat(),automatic=automatic,status=status)
+                self.meta["history"].append(record)
+                results.append(record)
+                self.changed(status)
+                self.prune()
+                await self.store.async_save(self.meta)
+            if results:
+                statuses={r["status"] for r in results}
+                self.changed(next(iter(statuses)) if len(statuses)==1 else "partial")
+                await self.store.async_save(self.meta)
+            return {"status":self.status,"results":results}
 
     async def tick(self,now=None,*,startup=False):
         cfg=self.cfg
-        now=dt_util.now()
-        if not cfg["auto"] or str(now.weekday()) not in cfg["weekdays"] or cfg["channel"]=="none":
-            return
+        now=now or dt_util.now()
+        if not cfg["global_auto"]: return
         current=now.time().replace(second=0,microsecond=0)
-        start=time.fromisoformat(cfg["send_time"]).replace(second=0)
-        end=time.fromisoformat(cfg["catchup_until"]).replace(second=0)
-        if current==start or (cfg["catchup"] and start<current<=end and (current.minute%5==0 or startup)):
-            await self.send(automatic=True)
+        for profile in cfg["profiles"]:
+            if not profile["enabled"] or not profile["auto"] or str(now.weekday()) not in profile["weekdays"]: continue
+            start=time.fromisoformat(profile["send_time"]).replace(second=0)
+            end=time.fromisoformat(profile["catchup_until"]).replace(second=0)
+            if current==start or (profile["catchup"] and start<current<=end and (current.minute%5==0 or startup)):
+                await self.send(automatic=True,profile_id=profile["id"])

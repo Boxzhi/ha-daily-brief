@@ -111,7 +111,8 @@
       "no_actions": "没有可用脚本。",
       "preview_closed": "预览已结束。",
       "not_loaded": "集成尚未加载。",
-      "preview_failed": "生成预览失败。"
+      "preview_failed": "生成预览失败。",
+      "use_config_panel": "Manage recipients, profiles and records using the integration configuration panel: /daily-brief-config"
     }
   }
 }
