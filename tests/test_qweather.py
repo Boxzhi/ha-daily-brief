@@ -25,14 +25,14 @@ HASS = types.SimpleNamespace(config=types.SimpleNamespace(latitude=28,longitude=
 CFG = {**DEFAULTS, "weather_fields":DEFAULTS["weather_fields"]+["sun"]}
 
 
-def test_normalization_and_attribution():
+def test_normalization_and_rendering():
     w=normalize_weather(RESPONSE,TODAY,"临川")
     text=render(TODAY,w,CFG)
     assert "当前：雾 8.2℃" in text and "日出 06:53 · 日落 17:19" in text
     assert "降水概率 夜间 83%" in text and "白天 83%" not in text
     assert text.count("大风蓝色预警")==1
     assert "700 米" in text and "PM2.5 浓度偏高" in text
-    assert "和风天气" in text and "https://developer.qweather.com/attribution.html" in text
+    assert "和风天气" not in text and "https://developer.qweather.com/attribution.html" not in text
 
 
 def test_history_and_shared_provider():
@@ -52,17 +52,22 @@ def test_history_and_shared_provider():
     asyncio.run(run())
 
 
-def test_compact_attribution_retains_source_declarations():
+def test_attribution_metadata_does_not_enter_message():
     disclaimer = "当前预警数据可能存在延迟或信息过时，以官方数据发布为准。"
     url = "https://developer.qweather.com/attribution.html"
-    w = normalize_weather({**RESPONSE, "attribution": [
-        "QWeather · " + url, url, "QWeather", "国家预警信息发布中心",
-        disclaimer, "其他数据提供方"]}, TODAY, "临川")
+    credits = ["QWeather · " + url, url, "QWeather", "国家预警信息发布中心",
+               disclaimer, "其他数据提供方"]
+    w = normalize_weather({**RESPONSE, "attribution": credits}, TODAY, "临川")
+    baseline = normalize_weather(RESPONSE, TODAY, "临川")
     message = render(TODAY, w, CFG)
-    assert message.count(url) == 1
-    assert "天气来源：" not in message and "预警来源：" not in message
-    assert message.endswith("和风天气 " + url + "\n国家预警信息发布中心\n" + disclaimer + "\n其他数据提供方")
+    assert message == render(TODAY, baseline, CFG)
+    assert w["attribution"] == credits
+    assert all(value not in message for value in credits)
+    assert "和风天气" not in message
     assert "大风蓝色预警" in message
+    assert not message.endswith("\n")
+    cfg = {**CFG, "anniversaries": [{"name":"示例纪念日","date":"2024-12-08"}]}
+    assert render(TODAY,w,cfg) == render(TODAY,baseline,cfg)
 
 
 def test_optional_message_title():

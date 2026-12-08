@@ -49,15 +49,15 @@ jobs:
         with:
           category: integration
           ignore: brands
-  release_v025:
-    name: Release v0.2.5
+  release_v026:
+    name: Release v0.2.6
     needs: [tests, ui_schema, browser_ui, hassfest, hacs]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     permissions:
       contents: write
     concurrency:
-      group: daily-brief-release-v0.2.5
+      group: daily-brief-release-v0.2.6
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
@@ -72,12 +72,12 @@ jobs:
         run: |
           set -euo pipefail
           version=$(python -c 'import json; print(json.load(open("custom_components/daily_brief/manifest.json"))["version"])')
-          if [[ "$version" != "0.2.5" ]]; then
+          if [[ "$version" != "0.2.6" ]]; then
             echo "Only the target version is eligible for this job."
             exit 0
           fi
-          if gh release view v0.2.5 >/dev/null 2>&1; then
+          if gh release view v0.2.6 >/dev/null 2>&1; then
             echo "Release already exists."
             exit 0
           fi
-          gh release create v0.2.5 --target "$RELEASE_COMMIT" --title "Daily Brief v0.2.5" --notes "Compact preview without repeated heading, optional notification title, compact required provider attribution. CI passed; live verification pending."
+          gh release create v0.2.6 --target "$RELEASE_COMMIT" --title "Daily Brief v0.2.6" --notes "Remove attribution footer from preview and notification body; retain source metadata and weather alerts. CI passed; live verification pending. Users must ensure their data license permits omitted attribution."

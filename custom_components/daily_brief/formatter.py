@@ -127,20 +127,4 @@ def render(today, weather, cfg):
         else:
             sections.append(body)
         previous = group
-    if weather and weather.get("source") == "qweather" and any(blocks[k] for k in ("weather","alerts","advice") if k in cfg["modules"]):
-        # Keep mandatory attribution in a compact block.
-        url = "https://developer.qweather.com/attribution.html"
-        credits = ["和风天气 " + url]
-        aliases = {"QWeather", "和风天气", url, "QWeather · " + url}
-        for value in weather.get("attribution", []):
-            if isinstance(value, str) and value and value not in aliases and value not in credits:
-                credits.append(value)
-        if "alerts" in cfg["modules"] and weather.get("official_alerts"):
-            publisher = "国家预警信息发布中心"
-            disclaimer = "当前预警数据可能存在延迟或信息过时，以官方数据发布为准。"
-            if publisher not in credits:
-                credits.append(publisher)
-            if disclaimer not in credits:
-                credits.append(disclaimer)
-        sections.append("\n".join(credits))
     return "\n\n".join(sections)
