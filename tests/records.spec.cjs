@@ -213,6 +213,8 @@ test("recipient parameters, differentiated preview and confirmed send",async({pa
   await page.locator("#back").click();
   await page.locator('[data-tab="preview"]').click();
   await expect(page.locator(".preview")).toContainText("示例专属：a");
+  await expect(page.locator(".preview h2")).toHaveCount(0);
+  await expect(page.locator(".preview")).not.toContainText("示例早报");
   await page.locator("#preview-recipient").selectOption("b");
   await expect(page.locator(".preview")).toContainText("示例专属：b");
   page.once("dialog",d=>d.dismiss());

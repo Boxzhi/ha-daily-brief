@@ -68,8 +68,8 @@ def normalize_section(section, data, has_service=None):
     if section == "basic":
         title = text(data, "title")
         weekdays = members(data, "weekdays", {str(i) for i in range(7)})
-        if not title or not weekdays:
-            raise ValueError("请输入标题并至少选择一天")
+        if not weekdays:
+            raise ValueError("至少选择一天")
         send, until = clock(data, "send_time"), clock(data, "catchup_until")
         catchup = flag(data, "catchup")
         if catchup and until < send:

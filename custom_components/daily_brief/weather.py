@@ -60,6 +60,7 @@ async def fetch_weather(hass, cfg, today):
                     record = history.get("data", {}).get("history", {})
                     if record.get("consistent") and record.get("date") == previous_day:
                         weather["previous"] = record
+                        weather["attribution"] = list(dict.fromkeys([*weather["attribution"], *history.get("attribution", [])]))
             except Exception:
                 # Unverified history must not create a cooling alert.
                 pass

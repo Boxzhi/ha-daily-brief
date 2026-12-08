@@ -134,7 +134,7 @@ class BriefRuntime:
                     raise HomeAssistantError("Device control entity is not a notification recipient")
             domain,service="notify","send_message"
             data["message"]=brief["message"]
-            if recipient.get("include_title",True): data["title"]=brief["title"]
+            if recipient.get("include_title",True) and brief["title"]: data["title"]=brief["title"]
             target={"entity_id":recipient["notify_entities"]}
         else:
             action=recipient["notification_action"]

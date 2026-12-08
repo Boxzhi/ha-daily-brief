@@ -50,3 +50,22 @@ def test_history_and_shared_provider():
         with patch("daily_brief.weather.shared_client", AsyncMock(side_effect=ImportError)):
             assert await fetch_weather(HASS,CFG,TODAY) is None
     asyncio.run(run())
+
+
+def test_compact_attribution_retains_source_declarations():
+    disclaimer = "当前预警数据可能存在延迟或信息过时，以官方数据发布为准。"
+    url = "https://developer.qweather.com/attribution.html"
+    w = normalize_weather({**RESPONSE, "attribution": [
+        "QWeather · " + url, url, "QWeather", "国家预警信息发布中心",
+        disclaimer, "其他数据提供方"]}, TODAY, "临川")
+    message = render(TODAY, w, CFG)
+    assert message.count(url) == 1
+    assert "天气来源：" not in message and "预警来源：" not in message
+    assert message.endswith("和风天气 " + url + "\n国家预警信息发布中心\n" + disclaimer + "\n其他数据提供方")
+    assert "大风蓝色预警" in message
+
+
+def test_optional_message_title():
+    from daily_brief.settings_config import section_view, normalize_section
+    basic = section_view("basic", DEFAULTS)
+    assert normalize_section("basic", {**basic, "title": ""})["title"] == ""
