@@ -141,6 +141,8 @@ def normalize_recipient(value, existing, has_service):
         location_mode=mode,fallback_mode=fallback,latitude=lat,longitude=lon,
         location_entity=entity,place=text({"place":value.get("place","")},"place"),
         fallback_place=text({"fallback_place":value.get("fallback_place",value.get("place",""))},"fallback_place"),
+        place_label=text({"place_label":value.get("place_label","")},"place_label",512),
+        fallback_place_label=text({"fallback_place_label":value.get("fallback_place_label","")},"fallback_place_label",512),
         target_field=target_field,target_value=target_value,event_key_field=key_field,
         ttl_field=ttl_field,dedicated=dedicated,**notification)
 

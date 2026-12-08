@@ -18,7 +18,7 @@ function firstWeekday(locale){
   return 1;
 }
 const WEATHER={current:"当前天气",today:"今日预报",feels_like:"体感温度",humidity:"湿度",wind:"风向风力",rain:"降雨提醒",cooling:"降温提醒",air:"PM2.5异常",uv:"紫外线异常",visibility:"能见度异常",sun:"日出日落"};
-const icons={back:"arrow-left",next:"chevron-right",prev:"chevron-left",first:"chevron-double-left",last:"chevron-double-right",drag:"drag-horizontal-variant",edit:"pencil-outline",delete:"trash-can-outline",plus:"plus",close:"close",calendar:"calendar",basic:"cog-outline",weather:"weather-partly-cloudy",anniversaries:"heart-outline",birthdays:"cake-variant-outline",growth:"baby-face-outline",recipients:"account-multiple-outline",profiles:"bell-outline",history:"history",preview:"message-text-outline"};
+const icons={back:"arrow-left",next:"chevron-right",prev:"chevron-left",first:"chevron-double-left",last:"chevron-double-right",drag:"drag-horizontal-variant",edit:"pencil-outline",delete:"trash-can-outline",plus:"plus",close:"close",calendar:"calendar",search:"magnify",basic:"cog-outline",weather:"weather-partly-cloudy",anniversaries:"heart-outline",birthdays:"cake-variant-outline",growth:"baby-face-outline",recipients:"account-multiple-outline",profiles:"bell-outline",history:"history",preview:"message-text-outline"};
 const icon=name=>'<ha-icon icon="mdi:'+icons[name]+'" aria-hidden="true"></ha-icon>';
 
 const MODES={elapsed:"累计天数",countdown:"倒计时",both:"累计与倒计时",anniversary:"仅当天提醒"};
@@ -34,7 +34,7 @@ function solarMonth(y,m,today,future){
   return {month:m,leap:false,days,past_days:past,weekday};
 }
 const styles=`
-#collection-editor .fields{gap:9px}#collection-editor .group-title{margin:8px 0 2px}#collection-editor .switch-line{min-height:36px}#collection-editor label.field{gap:4px}#collection-editor .route-search{display:grid;gap:6px}#collection-editor .route-search input{min-height:36px}#collection-editor .advanced-fields{gap:8px}#collection-editor .error:empty{display:none}
+#collection-editor .fields{gap:9px}#collection-editor .group-title{margin:8px 0 2px}#collection-editor .switch-line{min-height:36px}#collection-editor label.field{gap:4px}#collection-editor .place-search{display:grid;grid-template-columns:minmax(0,1fr) 44px;gap:8px;align-items:center}#place-search{padding:0;display:flex;align-items:center;justify-content:center;width:44px;min-width:44px;height:40px;white-space:nowrap}#place-search ha-icon{--mdc-icon-size:22px}#place-results:empty{display:none}#place-results:not(:empty){border:1px solid var(--divider-color);border-radius:8px;overflow:auto;max-height:230px}#place-results .entry{display:block;min-height:48px;padding:9px 12px}#place-results .entry b,#place-results .entry small{display:block;overflow-wrap:anywhere}#place-results .entry small{margin-top:3px}#place-results .muted{padding:8px 12px;margin:0}#collection-editor .advanced-fields{gap:8px}#collection-editor .error:empty{display:none}
 
 select{height:40px!important;min-height:40px!important;-webkit-appearance:none;appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 24 24'%3E%3Cpath d='m7 10 5 5 5-5' fill='none' stroke='%23999' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")!important;background-repeat:no-repeat!important;background-position:right 8px center!important;padding-right:32px!important}#collection-editor[open],#editor[open]{display:flex;flex-direction:column;overflow:hidden;max-height:75dvh}#collection-form,#edit-form{display:flex;flex-direction:column;min-height:0;overflow:hidden}#collection-form .dialog-scroll,#edit-form .fields{overflow:auto;min-height:0;overscroll-behavior:contain;padding:3px;flex:1}#collection-form .footer,#edit-form .footer{flex:none;margin-top:10px}#collection-editor h2,#editor h2{flex:none}#collection-form .fields{margin:8px 0}details#advanced-settings{border-top:1px solid var(--divider-color);padding-top:12px}details summary{cursor:pointer;padding:8px 0}details .advanced-fields{padding-top:4px}
 
@@ -105,19 +105,27 @@ class DailyBriefRecords extends HTMLElement{
   audienceText(r){return r.audience==="all"?"全部接收人":r.audience==="selected"&&r.recipient_ids?.length?r.recipient_ids.map(i=>this.nameOf(i)).join("、"):"不通知"}
   collectionMarkup(){
     const k=this.kind,list=this.collections[k]||[];
-    return '<div class="list">'+list.map((r,i)=>'<div class="row" data-index="'+i+'"><div class="item"><b>'+esc(r.name)+'</b><small>'+esc(k==="recipients"?(r.legacy?"旧版群发目标 · ":"")+(r.channel==="entity"?(r.notify_entities||[]).join("、"):r.notification_action||"未配置"):""+String(r.send_time).slice(0,5)+" · "+r.recipient_ids.map(x=>this.nameOf(x)).join("、"))+'</small><small>'+esc(r.enabled?"":"已停用")+'</small></div><button class="icon edit" aria-label="编辑">'+icon("edit")+'</button>'+(k==="profiles"?'<button class="icon copy" aria-label="复制">'+icon("plus")+'</button>':'')+'<button class="icon delete" aria-label="删除">'+icon("delete")+'</button></div>').join("")+'</div>'+(!list.length?'<p class="muted">暂无记录</p>':'')+'<button id="add">'+icon("plus")+' 添加</button>'+this.footerMarkup()
+    return '<div class="list">'+list.map((r,i)=>'<div class="row" data-index="'+i+'"><div class="item"><b>'+esc(r.name)+'</b><small>'+esc(k==="recipients"?(r.legacy?"旧版群发目标 · ":"")+(r.channel==="entity"?(r.notify_entities||[]).join("、"):r.notification_action||"未配置"):""+String(r.send_time).slice(0,5)+" · "+r.recipient_ids.map(x=>this.nameOf(x)).join("、"))+'</small><small>'+esc(r.enabled?"":"已停用")+'</small></div><button class="icon edit" aria-label="编辑">'+icon("edit")+'</button>'+(k==="profiles"?'<button class="icon copy" aria-label="复制">'+icon("plus")+'</button>':'')+'<button class="icon delete" aria-label="删除">'+icon("delete")+'</button></div>').join("")+'</div>'+(!list.length?'<p class="muted">暂无记录</p>':'')+'<button id="add" '+(this._busy?'disabled':'')+'>'+icon("plus")+' 添加</button>'+(k==="recipients"?"":this.footerMarkup())
   }
   bindCollection(){
     const k=this.kind,list=this.collections[k];
     this.root.querySelector("#add").onclick=()=>this.openCollectionEditor(-1);
-    this.root.querySelector("#discard").onclick=()=>{this.applySnapshot(this.snapshot);this.render()};
-    this.root.querySelector("#save").onclick=()=>this.saveCollection();
+    if(k!=="recipients"){
+      this.root.querySelector("#discard").onclick=()=>{this.applySnapshot(this.snapshot);this.render()};
+      this.root.querySelector("#save").onclick=()=>this.saveCollection();
+    }
     this.root.querySelectorAll(".row").forEach(row=>{
       const i=Number(row.dataset.index);
-      row.querySelector(".edit").onclick=()=>this.openCollectionEditor(i);
-      row.querySelector(".delete").onclick=()=>{if(confirm(k==="recipients"?"删除后会清理关联通知方案及个人记录的接收范围，确定删除？":"确定删除通知方案？")){list.splice(i,1);this.mark()}};
+      row.querySelector(".edit").onclick=()=>{if(!this._busy)this.openCollectionEditor(i)};
+      row.querySelector(".delete").onclick=()=>{if(this._busy)return;if(confirm(k==="recipients"?"删除后会清理关联通知方案及个人记录的接收范围，确定删除？":"确定删除通知方案？")){if(k==="recipients")this.deleteRecipient(i);else{list.splice(i,1);this.mark()}}};
       const copy=row.querySelector(".copy");if(copy)copy.onclick=()=>this.openCollectionEditor(-1,{...clone(list[i]),id:"",name:list[i].name+" 副本"});
     })
+  }
+  async deleteRecipient(index){
+    if(this._busy)return;
+    const items=this.collections.recipients.filter((_,i)=>i!==index);
+    this._busy=true;this.error="";this.render();
+    try{const s=await this.ws("collections/save",{kind:"recipients",revision:this.snapshot.config_revision,items});this.applySnapshot(s)}catch(e){this.error=e.message||"删除失败"}finally{this._busy=false;this.render()}
   }
   async saveCollection(){
     if(this._busy)return;
@@ -126,19 +134,49 @@ class DailyBriefRecords extends HTMLElement{
   }
   openCollectionEditor(index,copy){
     const k=this.kind;
-    const defaults=k==="recipients"?{name:"",enabled:true,location_mode:"home",fallback_mode:"home",fallback_place:"",location_entity:"",latitude:null,longitude:null,place:"",channel:"script",notification_action:"",notify_entities:[],include_title:true,message_field:"message",title_field:"title",notification_data:{},target_field:"",target_value:"",event_key_field:"",ttl_field:"",dedicated:false}:{...clone(this.snapshot.profile_defaults||{title:"每日早报",send_time:"07:27:00",weekdays:["0","1","2","3","4","5","6"],catchup:true,catchup_until:"10:00:00"}),name:"",enabled:true,auto:true,recipient_ids:[],modules:Object.keys(MODULES),module_order:Object.keys(MODULES),weather_fields:Object.keys(WEATHER).filter(x=>x!=="sun")};
+    const defaults=k==="recipients"?{name:"",enabled:true,location_mode:"home",fallback_mode:"home",fallback_place:"",place_label:"",fallback_place_label:"",location_entity:"",latitude:null,longitude:null,place:"",channel:"script",notification_action:"",notify_entities:[],include_title:true,message_field:"message",title_field:"title",notification_data:{},target_field:"",target_value:"",event_key_field:"",ttl_field:"",dedicated:false}:{...clone(this.snapshot.profile_defaults||{title:"每日早报",send_time:"07:27:00",weekdays:["0","1","2","3","4","5","6"],catchup:true,catchup_until:"10:00:00"}),name:"",enabled:true,auto:true,recipient_ids:[],modules:Object.keys(MODULES),module_order:Object.keys(MODULES),weather_fields:Object.keys(WEATHER).filter(x=>x!=="sun")};
     this.collectionIndex=index;this.collectionEdit=copy||(index>=0?clone(this.collections[k][index]):defaults);
-    this.collectionExtra=JSON.stringify(this.collectionEdit.notification_data||{},null,2);this.collectionAdvanced=false;this.manualTarget=false;this.routeSearch="";this.manualRoute=false;this.manualAction="";
+    this.collectionExtra=JSON.stringify(this.collectionEdit.notification_data||{},null,2);this.collectionAdvanced=false;this.manualTarget=false;this.manualRoute=false;this.manualAction="";
     this.root.querySelector("#dialogs").innerHTML='<dialog id="collection-editor"></dialog>';
     this.renderCollectionEditor();this.root.querySelector("#collection-editor").showModal();
   }
-  searchMarkup(){return '<div class="bar"><input id="place-query" placeholder="城市或地点"><button type="button" id="place-search">搜索</button></div><div id="place-results"></div>'}
+  selectedPlace(r){
+    return r.location_mode==="entity"?r.fallback_place_label||r.fallback_place:r.place_label||r.place
+  }
+  searchMarkup(r){
+    const selected=Number.isFinite(r.latitude)&&Number.isFinite(r.longitude);
+    return '<label class="field">'+(r.location_mode==="entity"?"备用地点":"城市或地点")+'<div class="place-search"><input id="place-query" aria-label="城市或地点" placeholder="搜索城市、区县或地点" value="'+esc(selected?this.selectedPlace(r)||"":"")+'"><button type="button" id="place-search" aria-label="搜索地点">'+icon("search")+'</button></div></label><div id="selected-place" class="muted" hidden></div><div id="place-results"></div>'
+  }
   bindSearch(root,r,changed){
-    const b=root.querySelector("#place-search");if(!b)return;
-    b.onclick=async()=>{const q=root.querySelector("#place-query").value.trim(),result=root.querySelector("#place-results");if(!q)return;b.disabled=true;
-      try{const rows=await this.ws("weather/search",{query:q});result.innerHTML=rows.map((x,i)=>'<button type="button" data-place="'+i+'" class="entry">'+esc([x.name,x.admin1,x.country].filter(Boolean).join(" · "))+'</button>').join("")||'<p class="muted">未找到地点</p>';
-        result.querySelectorAll("[data-place]").forEach(el=>el.onclick=()=>{const x=rows[Number(el.dataset.place)];r.latitude=x.latitude;r.longitude=x.longitude;if(r.location_mode==="entity")r.fallback_place=x.name;else r.place=x.name;changed()})
-      }catch(e){result.textContent=e.message||"搜索失败"}finally{b.disabled=false}
+    const b=root.querySelector("#place-search"),input=root.querySelector("#place-query");if(!b||!input)return;
+    const result=root.querySelector("#place-results"),selected=root.querySelector("#selected-place");
+    const original=input.value;
+    let sequence=0;
+    const updateSelected=()=>{
+      const differs=input.value!==original;
+      selected.hidden=!differs;
+      selected.textContent=differs?(Number.isFinite(r.latitude)&&Number.isFinite(r.longitude)?"当前已选："+(original||"手动坐标")+"；请选择搜索结果以更换地点":"请从搜索结果选择地点"):"";
+    };
+    input.oninput=()=>{sequence++;b.disabled=false;result.replaceChildren();updateSelected()};
+    input.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();b.click()}};
+    b.onclick=async()=>{
+      const q=input.value.trim(),token=++sequence;
+      if(q.length<2){result.innerHTML='<p class="muted">请输入至少2个字符</p>';return}
+      b.disabled=true;result.innerHTML='<p class="muted">搜索中…</p>';
+      try{
+        const rows=await this.ws("weather/search",{query:q});
+        if(!result.isConnected||sequence!==token)return;
+        result.innerHTML=rows.map((x,i)=>'<button type="button" data-place="'+i+'" class="entry"><b>'+esc(x.name)+'</b>'+(x.administration?'<small>'+esc(x.administration)+'</small>':'')+'</button>').join("")||'<p class="muted">未找到地点，可在高级设置中手动填写坐标。</p>';
+        result.querySelectorAll("[data-place]").forEach(el=>el.onclick=()=>{
+          const x=rows[Number(el.dataset.place)];r.latitude=x.latitude;r.longitude=x.longitude;
+          // Keep the weather title short, while preserving the full selection label.
+          const name=x.name,label=x.label||name;
+          if(r.location_mode==="entity"){r.fallback_place=name;r.fallback_place_label=label}
+          else{r.place=name;r.place_label=label}
+          changed()
+        })
+      }catch(e){if(result.isConnected&&sequence===token)result.textContent=e.message||"搜索失败"}
+      finally{if(sequence===token)b.disabled=false}
     }
   }
   actionFields(action){
@@ -165,7 +203,7 @@ class DailyBriefRecords extends HTMLElement{
       for(const id of this.snapshot.notification_actions?.[domain]||[]){
         if(blocked(id))continue;
         const [,service]=id.split("."),meta=(this._hass.services||{})[domain]?.[service]||this.serviceDescriptions?.[domain]?.[service];
-        const name=states[id]?.attributes?.friendly_name||meta?.name||id;
+        const name=id==="notify.persistent_notification"?"HA 持久化通知":states[id]?.attributes?.friendly_name||meta?.name||id;
         if(channel==="script"&&internal(id,name))continue;
         const f=this.actionFields(id);
         const message=Object.keys(f).some(k=>["message","text","body","content"].includes(k));
@@ -183,12 +221,12 @@ class DailyBriefRecords extends HTMLElement{
     return groups
   }
   routeOptions(r){
-    const catalog=this.routeCatalog(),current=this.routeValue(r),q=this.routeSearch.trim().toLowerCase();
+    const catalog=this.routeCatalog(),current=this.routeValue(r);
     const groups=[["自定义通知脚本",catalog.script],["移动设备通知",catalog.mobile],["其他通知",catalog.other]];
     const all=groups.flatMap(([,rows])=>rows);
     let html='<option value="">请选择</option>';
     for(const [name,rows] of groups){
-      const filtered=rows.filter(x=>x.value===current||!q||[x.name,x.id].some(v=>v.toLowerCase().includes(q)));
+      const filtered=rows;
       if(filtered.length)html+='<optgroup label="'+name+'">'+filtered.map(x=>'<option value="'+esc(x.value)+'" '+(!this.manualRoute&&x.value===current?'selected':'')+'>'+esc(x.name)+'</option>').join("")+'</optgroup>';
     }
     if(current&&!all.some(x=>x.value===current)&&!this.manualRoute){
@@ -252,15 +290,14 @@ class DailyBriefRecords extends HTMLElement{
         body+=select("location_entity","位置实体",opts)+select("fallback_mode","备用位置",{home:"HA 家庭位置",custom:"指定地点",none:"不展示天气"})}
       const custom=r.location_mode==="custom"||r.location_mode==="entity"&&r.fallback_mode==="custom";
       if(custom){
-        const place=r.location_mode==="entity"?r.fallback_place:r.place;
-        body+=this.searchMarkup()+(Number.isFinite(r.latitude)&&Number.isFinite(r.longitude)?'<div class="muted">已选地点：'+esc(place||"指定坐标")+' · '+esc(r.latitude)+', '+esc(r.longitude)+'</div>':"");
+        body+=this.searchMarkup(r);
       }
       body+='<div class="group-title">通知渠道</div>';
       let advanced=input("place","地区显示名称（可选）")+(r.location_mode==="entity"&&r.fallback_mode==="custom"?input("fallback_place","备用地点显示名称（可选）"):"")+(custom?input("latitude","纬度","number")+input("longitude","经度","number"):"");
       if(r.legacy){
         body+='<p class="notice">原通知目标可能群发。请新增独立接收人，再停用原目标。</p><div class="muted">'+esc(r.notification_action||(r.notify_entities||[]).join("、"))+'</div>';
       }else{
-        body+='<label class="field">通知动作<div class="route-search"><input id="route-search" type="search" placeholder="搜索通知动作" aria-label="搜索通知动作" value="'+esc(this.routeSearch)+'"><select id="delivery-route" aria-label="通知动作">'+this.routeOptions(r)+'</select></div></label>';
+        body+='<label class="field">通知动作<select id="delivery-route" aria-label="通知动作">'+this.routeOptions(r)+'</select></label>';
         if(this.manualRoute)body+='<div class="bar"><input id="manual-action" aria-label="动作 ID" placeholder="script.xxx / notify.xxx" value="'+esc(this.manualAction)+'"><button id="use-manual-action" type="button">使用</button></div>';
       }
       if(r.channel==="entity"){
@@ -292,23 +329,24 @@ class DailyBriefRecords extends HTMLElement{
     d.innerHTML='<h2>'+(this.collectionIndex<0?"添加":"编辑")+(k==="recipients"?"接收人":"通知方案")+'</h2><form id="collection-form"><div class="dialog-scroll"><div class="fields">'+body+'</div></div><div class="error" id="collection-error" role="alert"></div><div class="footer"><button type="button" id="collection-cancel">取消</button><button type="submit" class="primary">保存</button></div></form>';
     d.querySelector(".dialog-scroll").scrollTop=scroll;
     const route=d.querySelector("#delivery-route");if(route)route.onchange=()=>{if(route.value==="__manual_route__"){this.configureRoute(r,"");this.manualRoute=true;this.manualAction="";this.collectionAdvanced=true}else{this.manualRoute=false;this.manualAction="";this.configureRoute(r,route.value)}this.renderCollectionEditor()};
-    const search=d.querySelector("#route-search");if(search)search.oninput=()=>{this.routeSearch=search.value;route.innerHTML=this.routeOptions(r)};
     const manual=d.querySelector("#manual-action");if(manual)manual.oninput=()=>{this.manualAction=manual.value};
     const use=d.querySelector("#use-manual-action");if(use)use.onclick=()=>this.applyManualRoute(r);
     const target=d.querySelector("#target-choice");if(target)target.onchange=()=>{this.manualTarget=target.value==="__manual__";r.target_value=this.manualTarget?"":target.value;this.renderCollectionEditor()};
     const details=d.querySelector("#advanced-settings");if(details)details.ontoggle=()=>{this.collectionAdvanced=details.open};
     d.querySelectorAll("[data-c]").forEach(el=>{const key=el.dataset.c;el.addEventListener(el.type==="checkbox"||el.tagName==="SELECT"?"change":"input",()=>{const previous=r[key];r[key]=el.type==="checkbox"?el.checked:el.type==="number"?(el.value===""?null:Number(el.value)):el.value;
-      if(key==="location_mode"&&previous!==r[key]){r.place="";if(r[key]==="custom"){r.latitude=null;r.longitude=null}if(r[key]==="entity"&&r.fallback_mode==="custom"){r.fallback_place="";r.latitude=null;r.longitude=null}}
-      if(key==="fallback_mode"&&previous!==r[key]){r.fallback_place="";if(r[key]==="custom"){r.latitude=null;r.longitude=null}}
+      if(key==="location_mode"&&previous!==r[key]){r.place="";r.place_label="";if(r[key]==="custom"){r.latitude=null;r.longitude=null}if(r[key]==="entity"&&r.fallback_mode==="custom"){r.fallback_place="";r.fallback_place_label="";r.latitude=null;r.longitude=null}}
+      if(key==="fallback_mode"&&previous!==r[key]){r.fallback_place="";r.fallback_place_label="";if(r[key]==="custom"){r.latitude=null;r.longitude=null}}
+      if(["latitude","longitude"].includes(key)&&previous!==r[key]){if(r.location_mode==="entity")r.fallback_place_label="";else r.place_label="";const q=d.querySelector("#place-query");if(q)q.value=""}
       if(["location_mode","fallback_mode","catchup"].includes(key))this.renderCollectionEditor();
     });if(key==="target_field")el.onchange=()=>{if(r.target_field)r.dedicated=false;this.manualTarget=false;this.renderCollectionEditor()}});
     d.querySelectorAll("[data-cmulti]").forEach(el=>el.onchange=()=>{const key=el.dataset.cmulti,v=el.dataset.value,list=r[key]||[];r[key]=el.checked?[...list.filter(x=>x!==v),v]:list.filter(x=>x!==v)});
     const extra=d.querySelector("#collection-extra");if(extra)extra.oninput=()=>{this.collectionExtra=extra.value};
     this.bindSearch(d,r,()=>this.renderCollectionEditor());
     d.querySelectorAll(".module-order .row").forEach(row=>this.bindDrag(row,Number(row.dataset.index),d.querySelector(".dialog-scroll"),(a,b)=>{if(a===b||b<0||b>=r.module_order.length)return;const [v]=r.module_order.splice(a,1);r.module_order.splice(b,0,v);this.renderCollectionEditor()}));
-    d.querySelector("#collection-cancel").onclick=()=>d.close();
+    d.querySelector("#collection-cancel").onclick=()=>{if(!this._busy)d.close()};
+    d.oncancel=e=>{if(this._busy)e.preventDefault()};
     d.querySelector("#collection-form").onsubmit=async e=>{
-      e.preventDefault();const submit=d.querySelector('button[type="submit"]');if(submit.disabled)return;submit.disabled=true;const controls=[...d.querySelectorAll("input,select,textarea,button")].filter(el=>el!==submit&&el.id!=="collection-cancel"&&!el.disabled);controls.forEach(el=>el.disabled=true);
+      e.preventDefault();const submit=d.querySelector('button[type="submit"]');if(submit.disabled)return;submit.disabled=true;const controls=[...d.querySelectorAll("input,select,textarea,button")].filter(el=>el!==submit&&!el.disabled);controls.forEach(el=>el.disabled=true);
       try{
         if(!r.name.trim())throw Error("请输入名称");
         if(k==="recipients"){
@@ -320,10 +358,16 @@ class DailyBriefRecords extends HTMLElement{
         }
         const items=clone(this.collections[k]);
         if(this.collectionIndex<0)items.push(clone(r));else items[this.collectionIndex]=clone(r);
-        await this.ws("collections/validate",{kind:k,revision:this.snapshot.config_revision,items});
-        if(!d.open||!d.isConnected)return;
-        this.collections[k]=items;d.close();this.mark()
-      }catch(ex){if(d.isConnected)d.querySelector("#collection-error").textContent=ex.message||"配置无效"}finally{submit.disabled=false;controls.forEach(el=>el.disabled=false)}
+        if(k==="recipients"){
+          this._busy=true;
+          const saved=await this.ws("collections/save",{kind:k,revision:this.snapshot.config_revision,items});
+          this.applySnapshot(saved);this.error="";this._busy=false;d.close();this.render();
+        }else{
+          await this.ws("collections/validate",{kind:k,revision:this.snapshot.config_revision,items});
+          if(!d.open||!d.isConnected)return;
+          this.collections[k]=items;d.close();this.mark()
+        }
+      }catch(ex){if(d.isConnected)d.querySelector("#collection-error").textContent=ex.message||"配置无效"}finally{this._busy=false;submit.disabled=false;controls.forEach(el=>el.disabled=false)}
     }
   }
 

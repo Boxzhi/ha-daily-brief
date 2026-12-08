@@ -11,12 +11,13 @@ from .notification_catalog import discoverable_entity, blocked_action, check_rou
 from homeassistant.util import dt as dt_util
 from .calendar_ui import lunar_months
 from .const import DOMAIN, settings, DEFAULTS
+from .geocoding import normalize_results, RESULT_COUNT
 from .profiles import migrate, normalize_audience, normalize_collection, collection_changes
 from .settings_config import section_view, flag
 from .record_config import RecordValidationError, normalize_record, normalize_records, record_view
 
 PANEL_PATH = "daily-brief-config"
-ASSET = "/daily_brief_assets/records-v022.js"
+ASSET = "/daily_brief_assets/records-v023.js"
 KINDS = ("anniversaries", "birthdays", "growth")
 
 def revision(records):
@@ -268,15 +269,17 @@ async def manual_send(hass, connection, msg):
 @websocket_api.async_response
 async def weather_search(hass,connection,msg):
     query=msg["query"].strip()
-    if not query or len(query)>80:
+    if len(query)<2 or len(query)>80:
         connection.send_error(msg["id"],"invalid_query","请输入有效地点")
         return
     from homeassistant.helpers.aiohttp_client import async_get_clientsession
     from .weather import request
     data=await request(async_get_clientsession(hass),"https://geocoding-api.open-meteo.com/v1/search",
-                       {"name":query,"count":8,"language":"zh","format":"json"})
-    connection.send_result(msg["id"],[{k:r.get(k) for k in ("name","admin1","country","latitude","longitude")}
-                                     for r in data.get("results",[]) if isinstance(r,dict)])
+                       {"name":query,"count":RESULT_COUNT,"language":"zh","format":"json"})
+    if not data:
+        connection.send_error(msg["id"],"search_failed","地点搜索服务暂不可用，请稍后重试")
+        return
+    connection.send_result(msg["id"],normalize_results(data))
 
 async def setup_panel(hass):
     await hass.http.async_register_static_paths([

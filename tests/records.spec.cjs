@@ -31,15 +31,15 @@ test.beforeEach(async ({page})=>{
         wechat_demo:{fields:{message:{},title:{},recipient:{},event_key:{},ttl_seconds:{},level:{default:"normal"}}},
         wechat_demo_send_one:{fields:{message:{},recipient:{}}},
         untyped:{}
-      },notify:{example:{fields:{message:{}}},mobile_app_phone:{fields:{message:{}}},notify:{fields:{message:{}}},send_message:{fields:{message:{}}}}},
+      },notify:{persistent_notification:{fields:{message:{}}},example:{fields:{message:{}}},mobile_app_phone:{fields:{message:{}}},notify:{fields:{message:{}}},send_message:{fields:{message:{}}}}},
       callWS:async msg=>{
-      const snapshot=()=>({today:"2026-12-07",records:JSON.parse(JSON.stringify(records)),revisions:{...revisions},settings:JSON.parse(JSON.stringify(settings)),settings_revisions:{...settings_revisions},collections:JSON.parse(JSON.stringify(collections)),config_revision:"1",default_profile_id:"p",history:[],time_zone:"Asia/Shanghai",profile_defaults:{auto:true,title:"每日早报",send_time:"07:27:00",weekdays:["0","1","2","3","4","5","6"],catchup:true,catchup_until:"10:00:00"},notification_entities:[{entity_id:"notify.phone",platform:"mobile_app",name:"手机"}],notification_actions:{script:["script.example","script.wechat_demo","script.wechat_demo_send_one","script.untyped"],notify:["notify.example","notify.mobile_app_phone","notify.notify","notify.send_message"]}});
+      const snapshot=()=>({today:"2026-12-07",records:JSON.parse(JSON.stringify(records)),revisions:{...revisions},settings:JSON.parse(JSON.stringify(settings)),settings_revisions:{...settings_revisions},collections:JSON.parse(JSON.stringify(collections)),config_revision:"1",default_profile_id:"p",history:[],time_zone:"Asia/Shanghai",profile_defaults:{auto:true,title:"每日早报",send_time:"07:27:00",weekdays:["0","1","2","3","4","5","6"],catchup:true,catchup_until:"10:00:00"},notification_entities:[{entity_id:"notify.phone",platform:"mobile_app",name:"手机"}],notification_actions:{script:["script.example","script.wechat_demo","script.wechat_demo_send_one","script.untyped"],notify:["notify.persistent_notification","notify.example","notify.mobile_app_phone","notify.notify","notify.send_message"]}});
       window.calls.push(msg);
       if(msg.type.endsWith("/get"))return snapshot();
       if(msg.type==="daily_brief/settings/save"){settings[msg.section]=msg.settings;settings_revisions[msg.section]="2";return snapshot()}
-      if(msg.type==="daily_brief/collections/save"){collections[msg.kind]=msg.items.map((r,i)=>({...r,id:r.id||"new-"+i}));return snapshot()}
+      if(msg.type==="daily_brief/collections/save"){if(msg.kind==="recipients"&&msg.items.some(r=>r.target_value==="bad-target"))throw Error("测试：接收目标无效");collections[msg.kind]=msg.items.map((r,i)=>({...r,id:r.id||"new-"+i}));return snapshot()}
       if(msg.type==="daily_brief/preview")return {title:"示例早报",message:"示例专属："+msg.recipient_id};
-      if(msg.type==="daily_brief/weather/search")return [{name:"示例城市",latitude:28,longitude:116,country:"中国"}];
+      if(msg.type==="daily_brief/weather/search")return [{name:"示例城区",latitude:28,longitude:116,country:"中国",admin1:"示例省",admin2:"示例市",admin3:"示例城区",administration:"中国 · 示例省 · 示例市",label:"中国 · 示例省 · 示例市 · 示例城区"},{name:"同名城区",latitude:30,longitude:120,country:"中国",administration:"中国 · 其他省 · 其他市",label:"中国 · 其他省 · 其他市 · 同名城区"}];
       if(msg.type==="daily_brief/send"){window.sent++;return {status:"dispatched"}}
       if(msg.type==="daily_brief/collections/validate"){
         if(msg.kind==="recipients"&&msg.items.some(r=>r.target_value==="bad-target"))throw Error("测试：接收目标无效");
@@ -119,16 +119,17 @@ test("global settings contain only three fields; weather moved to recipient",asy
   await page.locator('[data-c="location_mode"]').selectOption("custom");
   await page.locator("#place-query").fill("示例");
   await page.locator("#place-search").click();
-  await page.locator("[data-place]").click();
-  await expect(page.getByText("已选地点：示例城市 · 28, 116")).toBeVisible();
+  await expect(page.locator("[data-place]").first()).toContainText("中国 · 示例省 · 示例市");
+  await page.locator("[data-place]").first().click();
+  await expect(page.locator("#place-query")).toHaveValue("中国 · 示例省 · 示例市 · 示例城区");
   await expect(page.locator('[data-c="latitude"]')).not.toBeVisible();
   await page.locator("#advanced-settings summary").click();
   await expect(page.locator('[data-c="latitude"]')).toHaveValue("28");
   await page.locator("#collection-form button[type=submit]").click();
-  await page.locator("#save").click();
-  await expect(page.locator("#save")).toBeDisabled();
+  await expect(page.locator("#collection-editor")).toHaveCount(0);
+  await expect(page.locator("#save")).toHaveCount(0);
 });
-test("automatic action fields and target selection, validation before outer save",async({page})=>{
+test("automatic action fields and target selection, save immediately",async({page})=>{
   await page.locator('[data-tab="recipients"]').click();
   await page.locator("#add").click();
   await expect(page.locator('[data-c="location_mode"]')).toHaveValue("home");
@@ -139,8 +140,7 @@ test("automatic action fields and target selection, validation before outer save
   await expect(page.locator("#target-choice")).toHaveValue("a@im.wechat");
   await page.locator("#collection-form button[type=submit]").click();
   await expect(page.locator("#collection-editor")).toHaveCount(0);
-  await page.locator("#save").click();
-  await expect(page.locator("#save")).toBeDisabled();
+  await expect(page.locator("#save")).toHaveCount(0);
   const data=await page.evaluate(()=>window.calls.filter(x=>x.type==="daily_brief/collections/save").at(-1).items.at(-1));
   expect(data.target_value).toBe("a@im.wechat");
   expect(data.target_field).toBe("recipient");
@@ -165,7 +165,7 @@ test("manual target and server validation stay in editor",async({page})=>{
   await page.locator('[data-c="target_value"]').fill("manual-target");
   await page.locator("#collection-form button[type=submit]").click();
   await expect(page.locator("#collection-editor")).toHaveCount(0);
-  const data=await page.evaluate(()=>window.calls.filter(x=>x.type==="daily_brief/collections/validate").at(-1).items.at(-1));
+  const data=await page.evaluate(()=>window.calls.filter(x=>x.type==="daily_brief/collections/save").at(-1).items.at(-1));
   expect(data.target_value).toBe("manual-target");
 });
 test("unknown action requires explicit routing and modal footer stays visible",async({page})=>{
@@ -208,8 +208,8 @@ test("recipient parameters, differentiated preview and confirmed send",async({pa
   await page.locator('[data-c="event_key_field"]').fill("event_key");
   await page.locator("#collection-extra").fill('{"level":"normal"}');
   await page.locator("#collection-form button[type=submit]").click();
-  await page.locator("#save").click();
-  await expect(page.locator("#save")).toBeDisabled();
+  await expect(page.locator("#collection-editor")).toHaveCount(0);
+  await expect(page.locator("#save")).toHaveCount(0);
   await page.locator("#back").click();
   await page.locator('[data-tab="preview"]').click();
   await expect(page.locator(".preview")).toContainText("示例专属：a");
@@ -260,7 +260,7 @@ test("one record omits handle, locale sets calendar order",async({page})=>{
   await expect(page.locator(".weekday").first()).toHaveText("一");
 });
 
-test("notification catalog filters device operations, internal scripts and generic routes; searches IDs",async({page})=>{
+test("notification catalog filters device operations and uses compact native selection",async({page})=>{
   await page.locator('[data-tab="recipients"]').click();
   await page.locator("#add").click();
   const select=page.locator("#delivery-route");
@@ -271,11 +271,23 @@ test("notification catalog filters device operations, internal scripts and gener
   }
   await expect(select.locator("optgroup")).toHaveCount(4);
   await expect(page.locator('[data-c="place"]')).not.toBeVisible();
-  await page.locator("#route-search").fill("wechat_demo");
-  await expect(select.locator('option[value="script:script.wechat_demo"]')).toHaveCount(1);
-  await expect(select.locator('option[value="entity:notify.phone"]')).toHaveCount(0);
+  await expect(page.locator("#route-search")).toHaveCount(0);
+  await expect(select.locator('option[value="action:notify.persistent_notification"]')).toHaveText("HA 持久化通知");
   await select.selectOption("script:script.wechat_demo");
   await expect(page.locator("#target-choice option")).toHaveCount(4);
   await page.locator("#advanced-settings summary").click();
   await expect(page.locator('[data-c="place"]')).toBeVisible();
+});
+
+test("recipient deletion persists directly and cancellation does not mutate",async({page})=>{
+  await page.locator('[data-tab="recipients"]').click();
+  await expect(page.locator("#save")).toHaveCount(0);
+  page.once("dialog",d=>d.dismiss());
+  await page.locator(".delete").first().click();
+  await expect(page.locator(".row")).toHaveCount(2);
+  page.once("dialog",d=>d.accept());
+  await page.locator(".delete").first().click();
+  await expect(page.locator(".row")).toHaveCount(1);
+  const saved=await page.evaluate(()=>window.calls.filter(x=>x.type==="daily_brief/collections/save").at(-1));
+  expect(saved.items.map(x=>x.id)).toEqual(["b"]);
 });
