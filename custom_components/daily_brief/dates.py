@@ -84,9 +84,9 @@ def family_lines(kind, records, today):
                 parts.append(age_text(start, today))
             total = (today - start).days
             if r.get("days"):
-                parts.append(f"出生 {total} 天")
+                parts.append(f"出生 {total}天")
             if r.get("weeks"):
-                parts.append(f"出生 {total // 7} 周零 {total % 7} 天")
+                parts.append(f"出生 {total // 7}周零 {total % 7}天")
             if parts:
                 lines.append(f"{name} " + " · ".join(parts))
             continue
@@ -97,14 +97,14 @@ def family_lines(kind, records, today):
                 suffix = f" · {age_text(start, today)}" if r.get("show_age") else ""
                 lines.append(f"{name} 生日快乐！{suffix}")
             elif remaining is not None and remaining <= r.get("remind_days", 30):
-                lines.append(f"距离{name}生日还有 {remaining} 天")
+                lines.append(f"距离{name}生日还有 {remaining}天")
         else:
             mode = r.get("mode", "elapsed")
             if mode in ("elapsed", "both") and start <= today:
-                lines.append(f"{name} {(today - start).days} 天")
+                lines.append(f"{name} {(today - start).days}天")
             if mode in ("countdown", "both", "anniversary"):
                 if remaining == 0:
                     lines.append(f"今天是{name}")
                 elif mode != "anniversary" and remaining is not None and remaining <= r.get("remind_days", 365):
-                    lines.append(f"距离{name}还有 {remaining} 天")
+                    lines.append(f"距离{name}还有 {remaining}天")
     return lines

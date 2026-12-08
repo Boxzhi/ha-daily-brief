@@ -13,7 +13,7 @@ from .settings_config import SECTIONS, normalize_section, section_view
 from .record_config import RecordValidationError, normalize_record, normalize_records, record_view
 
 PANEL_PATH = "daily-brief-config"
-ASSET = "/daily_brief_assets/records-v015.js"
+ASSET = "/daily_brief_assets/records-v016.js"
 KINDS = ("anniversaries", "birthdays", "growth")
 
 def revision(records):

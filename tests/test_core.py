@@ -40,13 +40,13 @@ def test_weather_alerts():
        "today":{"temperature_2m_max":12,"temperature_2m_min":2,"weather_code":61,"precipitation_probability_max":85},
        "previous":{"temperature_2m_max":18}}
     text=render(date(2025,1,1),w,DEFAULTS)
-    assert "降水概率 85%" in text and "下降 6℃" in text
+    assert "降水概率 85%" in text and "下降6℃" in text
     assert "金句" not in text
 
 def test_birthday_window():
     r={"date":"2000-01-20","name":"示例","remind_days":7}
     assert not family_lines("birthdays",[r],date(2025,1,1))
-    assert "7 天" in family_lines("birthdays",[r],date(2025,1,13))[0]
+    assert "7天" in family_lines("birthdays",[r],date(2025,1,13))[0]
     assert "生日快乐" in family_lines("birthdays",[r],date(2025,1,20))[0]
 
 def test_direct_date_entry():
@@ -72,7 +72,7 @@ def test_names_without_automatic_icons():
         assert "今天是示例 A" in lines
         assert all("❤️" not in line for line in lines)
     upcoming={"name":"🎂 示例","date":"2000-01-20","remind_days":30}
-    assert family_lines("birthdays",[upcoming],today)==["距离🎂 示例生日还有 19 天"]
+    assert family_lines("birthdays",[upcoming],today)==["距离🎂 示例生日还有 19天"]
 
 def test_native_records_preserve_order_and_values():
     from daily_brief.record_config import record_view, normalize_records
@@ -163,3 +163,27 @@ def test_unified_fixed_modules_and_notification():
         normalize_section("notification",{**configured,"notification_action":"script.reload"},lambda d,s:True)
     with pytest.raises(ValueError):
         normalize_section("notification",{**configured,"message_field":"title"},lambda d,s:True)
+
+def test_compact_weather_and_family_blocks():
+    from daily_brief.formatter import render
+    w={"place":"示例","current":{"weather_code":51,"temperature_2m":12.4},
+       "today":{"weather_code":53,"temperature_2m_max":14.3,"temperature_2m_min":8.8,"precipitation_probability_max":96},
+       "previous":{"temperature_2m_max":28.9}}
+    cfg={**DEFAULTS,"modules":["weather","alerts","advice","anniversaries","growth"],
+         "anniversaries":[{"name":"A","date":"2024-01-01"}],
+         "growth":[{"name":"B","date":"2024-01-01"}]}
+    result=render(date(2025,1,1),w,cfg)
+    assert "当前：毛毛雨 12.4℃\n今日：8.8～14.3℃" in result
+    assert "下降14.6℃\n出门带伞，注意添衣保暖。" in result
+    assert "A 366天\nB 1岁" in result
+    assert "毛毛雨" in render(date(2025,1,1),w,{**cfg,"weather_fields":["today"]})
+    w["today"]["weather_code"]=61
+    assert "今日：雨 8.8～14.3℃" in render(date(2025,1,1),w,cfg)
+    assert "带伞" not in render(date(2025,1,1),w,{**cfg,"modules":["alerts"]})
+    assert "降水概率" not in render(date(2025,1,1),w,{**cfg,"modules":["advice"]})
+
+def test_compact_render_respects_nonadjacent_order():
+    cfg={**DEFAULTS,"modules":["growth","date","anniversaries"],
+         "anniversaries":[{"name":"A","date":"2024-01-01"}],
+         "growth":[{"name":"B","date":"2024-01-01"}]}
+    assert render(date(2025,1,1),None,cfg)=="B 1岁\n\n1月1日 · 星期三\n\nA 366天"

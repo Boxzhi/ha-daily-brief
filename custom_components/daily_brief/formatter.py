@@ -47,7 +47,10 @@ def weather_sections(w, cfg):
         if text: basic.append("当前：" + text)
     hi, lo = d.get("temperature_2m_max"), d.get("temperature_2m_min")
     if "today" in fields:
-        text = " ".join(x for x in [label(d.get("weather_code")), f"{fmt(lo)}～{fmt(hi)}℃" if num(lo) and num(hi) else ""] if x)
+        today_label = label(d.get("weather_code"))
+        if "current" in fields and today_label and today_label == label(code) and num(lo) and num(hi):
+            today_label = ""
+        text = " ".join(x for x in [today_label, f"{fmt(lo)}～{fmt(hi)}℃" if num(lo) and num(hi) else ""] if x)
         if text: basic.append("今日：" + text)
     parts = []
     if "feels_like" in fields and num(c.get("apparent_temperature")): parts.append(f"体感 {fmt(c['apparent_temperature'])}℃")
@@ -61,19 +64,19 @@ def weather_sections(w, cfg):
     rain = d.get("precipitation_probability_max")
     if "rain" in fields and num(rain) and rain >= 60:
         alerts.append(f"☔ 降水概率 {fmt(rain)}%")
-        advice.append("出门记得带伞。")
+        advice.append("出门带伞")
     old = p.get("temperature_2m_max")
     if "cooling" in fields and num(old) and num(hi) and old-hi >= 5:
-        alerts.append(f"🌡️ 最高气温较昨日下降 {fmt(old-hi)}℃")
-        advice.append("注意添衣保暖。")
+        alerts.append(f"🌡️ 最高气温较昨日下降{fmt(old-hi)}℃")
+        advice.append("注意添衣保暖")
     uv = d.get("uv_index_max")
     if "uv" in fields and num(uv) and uv >= 6: alerts.append(f"☀️ 紫外线较强（{fmt(uv)}）")
     vis = c.get("visibility")
     if "visibility" in fields and num(vis) and vis < 1000: alerts.append(f"🌫️ 能见度较低（{fmt(vis)} 米）")
     pm = w.get("pm2_5")
     if "air" in fields and num(pm) and pm > 75: alerts.append(f"😷 PM2.5 预测浓度偏高（{fmt(pm)} μg/m³）")
-    if num(hi) and num(lo) and hi-lo >= 10: advice.append("早晚温差较大，适时增减衣物。")
-    return basic, alerts, advice
+    if num(hi) and num(lo) and hi-lo >= 10: advice.append("早晚温差较大，适时增减衣物")
+    return basic, alerts, ["，".join(advice) + "。"] if advice else []
 
 def render(today, weather, cfg):
     basic, alerts, advice = weather_sections(weather, cfg)
@@ -82,4 +85,19 @@ def render(today, weather, cfg):
         "weather": basic, "alerts": alerts, "advice": advice,
         **{k: family_lines(k, cfg[k], today) for k in ("anniversaries","birthdays","growth")},
     }
-    return "\n\n".join("\n".join(blocks[k]) for k in cfg["modules"] if k in blocks and blocks[k])
+    # Compact only adjacent related modules, preserving the configured order.
+    groups = {"alerts": "reminder", "advice": "reminder",
+              "anniversaries": "family", "birthdays": "family", "growth": "family"}
+    sections = []
+    previous = None
+    for key in cfg["modules"]:
+        if key not in blocks or not blocks[key]:
+            continue
+        group = groups.get(key, key)
+        body = "\n".join(blocks[key])
+        if sections and previous == group:
+            sections[-1] += "\n" + body
+        else:
+            sections.append(body)
+        previous = group
+    return "\n\n".join(sections)

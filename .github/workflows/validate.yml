@@ -49,15 +49,15 @@ jobs:
         with:
           category: integration
           ignore: brands
-  release_v015:
-    name: Release v0.1.5
+  release_v016:
+    name: Release v0.1.6
     needs: [tests, ui_schema, browser_ui, hassfest, hacs]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     permissions:
       contents: write
     concurrency:
-      group: daily-brief-release-v0.1.5
+      group: daily-brief-release-v0.1.6
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
@@ -72,12 +72,12 @@ jobs:
         run: |
           set -euo pipefail
           version=$(python -c 'import json; print(json.load(open("custom_components/daily_brief/manifest.json"))["version"])')
-          if [[ "$version" != "0.1.5" ]]; then
+          if [[ "$version" != "0.1.6" ]]; then
             echo "Only the target version is eligible for this job."
             exit 0
           fi
-          if gh release view v0.1.5 >/dev/null 2>&1; then
+          if gh release view v0.1.6 >/dev/null 2>&1; then
             echo "Release already exists."
             exit 0
           fi
-          gh release create v0.1.5 --target "$RELEASE_COMMIT" --title "Daily Brief v0.1.5" --notes "Unified admin configuration center with all eight modules, sortable fixed module switches, calendar and record UI refinements, preview and confirmed manual dispatch. Existing configuration is retained. CI passed; live upgrade verification pending."
+          gh release create v0.1.6 --target "$RELEASE_COMMIT" --title "Daily Brief v0.1.6" --notes "Refined configuration center switches, weather groups, record controls and locale-aware calendar. Compact message rendering retains module order and independent switches. Existing notification and scheduling logic unchanged. CI passed; live upgrade verification pending."

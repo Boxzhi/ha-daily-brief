@@ -130,3 +130,37 @@ test("notification parameters and confirmed send",async({page})=>{
   await expect(page.getByRole("status")).toContainText("通知动作已执行");
   expect(await page.evaluate(()=>window.sent)).toBe(1);
 });
+
+test("compact controls and weather groups",async({page})=>{
+  await page.locator('[data-tab="weather"]').click();
+  await expect(page.getByText("天气信息",{exact:true})).toBeVisible();
+  await expect(page.getByText("异常提醒",{exact:true})).toBeVisible();
+  await expect(page.locator("#discard")).toBeHidden();
+  await page.locator('[data-value="sun"]').check();
+  await expect(page.locator("#discard")).toBeVisible();
+  await page.locator("#discard").click();
+  await expect(page.locator("#discard")).toBeHidden();
+  await page.locator("#back").click();
+  await page.locator('[data-tab="modules"]').click();
+  await expect(page.locator(".settings")).toHaveCount(0);
+  await expect(page.locator(".row")).toHaveCount(7);
+});
+test("one record omits handle, locale sets calendar order",async({page})=>{
+  await page.evaluate(()=>{document.querySelector("daily-brief-records")._hass.locale={first_weekday:"sunday",language:"zh-CN"}});
+  await page.locator('[data-tab="growth"]').click();
+  await page.locator("#add").click();
+  await page.locator('[data-key=name]').fill("示例");
+  await page.locator("#date").click();
+  await expect(page.locator(".weekday").first()).toHaveText("日");
+  await page.locator("#ok-picker").click();
+  await page.locator("#confirm-edit").click();
+  await expect(page.locator(".row")).toHaveCount(1);
+  await expect(page.locator(".handle")).toHaveCount(0);
+  await expect(page.locator("#save")).toHaveText("保存");
+  await page.locator("#save").click();
+  await expect(page.locator("#discard")).toBeHidden();
+  await page.locator(".edit").click();
+  await page.evaluate(()=>{document.querySelector("daily-brief-records")._hass.locale={first_weekday:"monday",language:"zh-CN"}});
+  await page.locator("#date").click();
+  await expect(page.locator(".weekday").first()).toHaveText("一");
+});
