@@ -66,7 +66,7 @@ def weather_sections(w, cfg):
     hi, lo = d.get("temperature"), d.get("templow")
     if "today" in fields:
         today_label = d.get("text")
-        if "current" in fields and today_label and today_label == label(code) and num(lo) and num(hi):
+        if "current" in fields and today_label and today_label == c.get("text") and num(lo) and num(hi):
             today_label = ""
         text = " ".join(x for x in [today_label, f"{fmt(lo)}～{fmt(hi)}℃" if num(lo) and num(hi) else ""] if x)
         if text: basic.append("今日：" + text)
@@ -129,4 +129,6 @@ def render(today, weather, cfg):
         previous = group
     if weather and weather.get("source") == "qweather" and any(blocks[k] for k in ("weather","alerts","advice") if k in cfg["modules"]):
         sections.append("天气来源：和风天气 https://developer.qweather.com/attribution.html")
+        if "alerts" in cfg["modules"] and weather.get("official_alerts"):
+            sections.append("预警来源：国家预警信息发布中心，以官方发布为准。")
     return "\n\n".join(sections)
