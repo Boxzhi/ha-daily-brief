@@ -49,15 +49,15 @@ jobs:
         with:
           category: integration
           ignore: brands
-  release_v026:
-    name: Release v0.2.6
+  release_v027:
+    name: Release v0.2.7
     needs: [tests, ui_schema, browser_ui, hassfest, hacs]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     permissions:
       contents: write
     concurrency:
-      group: daily-brief-release-v0.2.6
+      group: daily-brief-release-v0.2.7
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
@@ -72,12 +72,12 @@ jobs:
         run: |
           set -euo pipefail
           version=$(python -c 'import json; print(json.load(open("custom_components/daily_brief/manifest.json"))["version"])')
-          if [[ "$version" != "0.2.6" ]]; then
+          if [[ "$version" != "0.2.7" ]]; then
             echo "Only the target version is eligible for this job."
             exit 0
           fi
-          if gh release view v0.2.6 >/dev/null 2>&1; then
+          if gh release view v0.2.7 >/dev/null 2>&1; then
             echo "Release already exists."
             exit 0
           fi
-          gh release create v0.2.6 --target "$RELEASE_COMMIT" --title "Daily Brief v0.2.6" --notes "Remove attribution footer from preview and notification body; retain source metadata and weather alerts. CI passed; live verification pending. Users must ensure their data license permits omitted attribution."
+          gh release create v0.2.7 --target "$RELEASE_COMMIT" --title "Daily Brief v0.2.7" --notes "Approved Daily Brief D-inspired brand icon, native Home Assistant 256/512 px PNG resources. No changes to messages or configuration. CI passed; live icon rendering pending."

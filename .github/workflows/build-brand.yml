@@ -1,0 +1,49 @@
+name: Build approved Daily Brief brand assets
+on:
+  push:
+    branches: [develop/brand-v0.2.7]
+    paths:
+      - assets/daily-brief-brand.webp
+      - .github/workflows/build-brand.yml
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: develop/brand-v0.2.7
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: pip install pillow
+      - name: Export PNG brand assets
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from PIL import Image
+          import hashlib
+          source = Path("assets/daily-brief-brand.webp")
+          raw = source.read_bytes()
+          assert hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw).hexdigest() == "a05104496f4d98708b955c3c78a95fde48a34d89"
+          image = Image.open(source).convert("RGBA")
+          assert image.size == (512, 512)
+          assert image.getpixel((0, 0))[3] == 0
+          path = Path("custom_components/daily_brief/brand")
+          path.mkdir(parents=True, exist_ok=True)
+          for name, size in [("icon.png", 256), ("icon@2x.png", 512)]:
+              target = path / name
+              image.resize((size, size), Image.Resampling.LANCZOS).save(target, optimize=True)
+              with Image.open(target) as result:
+                  assert result.size == (size, size)
+                  assert result.mode == "RGBA" and result.getpixel((0, 0))[3] == 0
+                  result.verify()
+              print(name, size, target.stat().st_size)
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add custom_components/daily_brief/brand/icon.png custom_components/daily_brief/brand/icon@2x.png
+          git rm .github/workflows/build-brand.yml
+          git commit -m "Export verified approved Daily Brief PNG brand assets"
+          git push origin HEAD:develop/brand-v0.2.7
