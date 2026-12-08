@@ -38,6 +38,7 @@ jobs:
               with Image.open(target) as result:
                   assert result.size == (size, size)
                   assert result.mode == "RGBA" and result.getpixel((0, 0))[3] == 0
+              with Image.open(target) as result:
                   result.verify()
               print(name, size, target.stat().st_size)
           PY
