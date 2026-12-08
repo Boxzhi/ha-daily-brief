@@ -49,15 +49,15 @@ jobs:
         with:
           category: integration
           ignore: brands
-  release_v023:
-    name: Release v0.2.3
+  release_v024:
+    name: Release v0.2.4
     needs: [tests, ui_schema, browser_ui, hassfest, hacs]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     permissions:
       contents: write
     concurrency:
-      group: daily-brief-release-v0.2.3
+      group: daily-brief-release-v0.2.4
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
@@ -72,12 +72,12 @@ jobs:
         run: |
           set -euo pipefail
           version=$(python -c 'import json; print(json.load(open("custom_components/daily_brief/manifest.json"))["version"])')
-          if [[ "$version" != "0.2.3" ]]; then
+          if [[ "$version" != "0.2.4" ]]; then
             echo "Only the target version is eligible for this job."
             exit 0
           fi
-          if gh release view v0.2.3 >/dev/null 2>&1; then
+          if gh release view v0.2.4 >/dev/null 2>&1; then
             echo "Release already exists."
             exit 0
           fi
-          gh release create v0.2.3 --target "$RELEASE_COMMIT" --title "Daily Brief v0.2.3" --notes "Open-Meteo administrative place labels, compact notification selection and immediate recipient saves. CI passed; live verification pending."
+          gh release create v0.2.4 --target "$RELEASE_COMMIT" --title "Daily Brief v0.2.4" --notes "QWeather-only weather and location search via shared HA service; preserve existing profiles and recipients. CI passed; real HA verification pending."

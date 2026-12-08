@@ -11,7 +11,7 @@ from .notification_catalog import device_route, blocked_action, GENERIC_ACTIONS
 from .const import DOMAIN, settings
 from .formatter import render
 from .weather import fetch_weather
-from .profiles import migrate, profile_for, targets_for, recipient_config, LEGACY, DEFAULT_PROFILE, WEATHER_CACHE_MINUTES, LOCATION_MAX_MINUTES
+from .profiles import migrate, profile_for, targets_for, recipient_config, LEGACY, DEFAULT_PROFILE, LOCATION_MAX_MINUTES
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -22,7 +22,6 @@ class BriefRuntime:
         self.meta={}
         self.lock=asyncio.Lock()
         self.status="idle"
-        self.weather_cache={}
 
     @property
     def cfg(self): return migrate(settings(self.entry))
@@ -89,21 +88,8 @@ class BriefRuntime:
         lat=self.hass.config.latitude if loc["use_home"] else loc["latitude"]
         lon=self.hass.config.longitude if loc["use_home"] else loc["longitude"]
         if lat is None or lon is None: return None
-        need_air=any(p["enabled"] and "alerts" in p["modules"] and "air" in p["weather_fields"] for p in cfg["profiles"])
-        key=(lat,lon,today.isoformat(),need_air)
-        now=dt_util.now()
-        cached=self.weather_cache.get(key)
-        if cached and (now-cached[0]).total_seconds()<WEATHER_CACHE_MINUTES*60:
-            data=cached[1]
-        else:
-            try:
-                data=await fetch_weather(self.hass,{**cfg,**loc,"modules":["weather","alerts"],"weather_fields":["air"] if need_air else []},today)
-            except Exception:
-                data=None
-            if data:
-                self.weather_cache={k:v for k,v in self.weather_cache.items() if (now-v[0]).total_seconds()<3600}
-                self.weather_cache[key]=(now,data)
-        return dict(data,place=loc["place"] or (self.hass.config.location_name if loc["use_home"] else "当地")) if data else None
+        return await fetch_weather(self.hass,{**cfg,**loc,"modules":profile["modules"],
+                                               "weather_fields":profile["weather_fields"]},today)
 
     async def generate_one(self,cfg,profile,recipient):
         today=dt_util.now().date()

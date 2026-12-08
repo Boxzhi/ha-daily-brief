@@ -1,46 +1,38 @@
-"""Normalize Open-Meteo geocoding results without inventing administrative levels."""
+"""Validate normalized QWeather city/district results for the existing selector."""
 from .settings_config import coordinate
 
-RESULT_COUNT = 30
-FIELDS = ("id", "name", "admin1", "admin2", "admin3", "admin4", "country",
-          "country_code", "feature_code", "latitude", "longitude")
+RESULT_COUNT = 20
+
 
 def normalize_results(data):
-    rows = data.get("results", [])
-    if not isinstance(rows, list):
+    if not isinstance(data, list):
         return []
-    result = []
-    seen = set()
-    for raw in rows:
+    result, seen = [], set()
+    for raw in data:
         if not isinstance(raw, dict):
             continue
         try:
-            lat = coordinate(raw, "latitude", 90)
-            lon = coordinate(raw, "longitude", 180)
+            lat, lon = coordinate(raw, "latitude", 90), coordinate(raw, "longitude", 180)
         except (ValueError, OverflowError):
             continue
-        name = raw.get("name")
+        name, ident = raw.get("name"), raw.get("id")
         if lat is None or lon is None or not isinstance(name, str) or not name.strip():
             continue
-        row = {key: raw.get(key) for key in FIELDS}
-        row.update(name=name.strip(), latitude=lat, longitude=lon)
-        for key in ("admin1", "admin2", "admin3", "admin4", "country", "country_code", "feature_code"):
-            value = row[key]
-            row[key] = value.strip() if isinstance(value, str) else ""
-        ident = row["id"]
-        key = ("id", ident) if isinstance(ident, int) and not isinstance(ident, bool) else (name, lat, lon)
+        key = ident if isinstance(ident, str) and ident else (name, lat, lon)
         if key in seen:
             continue
         seen.add(key)
-        # Keep source order and only use explicitly returned administrative names.
         parents = []
-        for field in ("country", "admin1", "admin2", "admin3", "admin4"):
-            value = row[field]
-            if value and value != row["name"] and value not in parents:
+        for value in (raw.get("country"), raw.get("province"), raw.get("city")):
+            if isinstance(value, str) and value and value != name and value not in parents:
                 parents.append(value)
-        row["administration"] = " · ".join(parents)
-        row["label"] = " · ".join([*parents, row["name"]])
-        result.append(row)
+        if parents and parents[0] == "中国":
+            parents.pop(0)
+        label = " · ".join([*parents, name])
+        result.append({"id": ident, "name": name, "country": raw.get("country"),
+                       "province": raw.get("province"), "city": raw.get("city"),
+                       "latitude": lat, "longitude": lon, "timezone": raw.get("timezone"),
+                       "administration": " · ".join(parents), "label": label})
         if len(result) >= RESULT_COUNT:
             break
     return result

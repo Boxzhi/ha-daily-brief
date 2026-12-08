@@ -36,11 +36,11 @@ def test_weather_missing():
     assert "None" not in text
 
 def test_weather_alerts():
-    w={"place":"示例地区","current":{"temperature_2m":10,"weather_code":2,"relative_humidity_2m":50},
-       "today":{"temperature_2m_max":12,"temperature_2m_min":2,"weather_code":61,"precipitation_probability_max":85},
-       "previous":{"temperature_2m_max":18}}
+    w={"place":"示例地区","current":{"temperature":10,"condition":"partlycloudy","text":"多云","humidity":50},
+       "today":{"temperature":12,"templow":2,"condition":"rainy","text":"雨","daytime_probability":85},
+       "previous":{"consistent":True,"temperature_max":18}}
     text=render(date(2025,1,1),w,DEFAULTS)
-    assert "降水概率 85%" in text and "下降6℃" in text
+    assert "降水概率 白天 85%" in text and "低6℃" in text
     assert "金句" not in text
 
 def test_birthday_window():
@@ -166,18 +166,18 @@ def test_unified_fixed_modules_and_notification():
 
 def test_compact_weather_and_family_blocks():
     from daily_brief.formatter import render
-    w={"place":"示例","current":{"weather_code":51,"temperature_2m":12.4},
-       "today":{"weather_code":53,"temperature_2m_max":14.3,"temperature_2m_min":8.8,"precipitation_probability_max":96},
-       "previous":{"temperature_2m_max":28.9}}
+    w={"place":"示例","current":{"condition":"rainy","text":"毛毛雨","temperature":12.4},
+       "today":{"condition":"rainy","text":"毛毛雨","temperature":14.3,"templow":8.8,"daytime_probability":96},
+       "previous":{"consistent":True,"temperature_max":28.9}}
     cfg={**DEFAULTS,"modules":["weather","alerts","advice","anniversaries","growth"],
          "anniversaries":[{"name":"A","date":"2024-01-01"}],
          "growth":[{"name":"B","date":"2024-01-01"}]}
     result=render(date(2025,1,1),w,cfg)
     assert "当前：毛毛雨 12.4℃\n今日：8.8～14.3℃" in result
-    assert "下降14.6℃\n出门带伞，注意添衣保暖。" in result
+    assert "低14.6℃\n出门带伞，注意添衣保暖。" in result
     assert "A 366天\nB 1岁" in result
     assert "毛毛雨" in render(date(2025,1,1),w,{**cfg,"weather_fields":["today"]})
-    w["today"]["weather_code"]=61
+    w["today"]["text"]="雨"
     assert "今日：雨 8.8～14.3℃" in render(date(2025,1,1),w,cfg)
     assert "带伞" not in render(date(2025,1,1),w,{**cfg,"modules":["alerts"]})
     assert "降水概率" not in render(date(2025,1,1),w,{**cfg,"modules":["advice"]})

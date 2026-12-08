@@ -1,21 +1,39 @@
 """Concise text rendering. Missing data are omitted, never fabricated."""
 from .dates import family_lines
 
-def label(code):
-    if code == 0: return "晴"
-    if code == 1: return "晴间多云"
-    if code == 2: return "多云"
-    if code == 3: return "阴"
-    if code in (45, 48): return "雾"
-    if code in (51, 53, 55, 56, 57): return "毛毛雨"
-    if code in (61, 63, 65, 66, 67): return "雨"
-    if code in (71, 73, 75, 77, 85, 86): return "雪"
-    if code in (80, 81, 82): return "阵雨"
-    if code in (95, 96, 99): return "雷暴"
-    return ""
+def icon(condition):
+    return {"sunny":"☀️","clear-night":"🌙","partlycloudy":"⛅","cloudy":"☁️",
+            "fog":"🌫️","rainy":"🌧️","pouring":"🌧️","snowy":"❄️","snowy-rainy":"🌨️",
+            "lightning":"⛈️","lightning-rainy":"⛈️","exceptional":"⚠️"}.get(condition,"🌡️")
 
-def icon(code):
-    return {"晴":"☀️","晴间多云":"🌤","多云":"⛅","阴":"☁️","雾":"🌫️","毛毛雨":"🌦️","雨":"🌧️","雪":"❄️","阵雨":"🌦️","雷暴":"⛈️"}.get(label(code),"🌡️")
+
+def clock(value):
+    from datetime import datetime
+    try:
+        return datetime.fromisoformat(value.replace("Z","+00:00")).strftime("%H:%M")
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
+def official_alert_lines(rows):
+    result, seen = [], set()
+    colors = {"blue":"蓝色","yellow":"黄色","orange":"橙色","red":"红色"}
+    for row in rows:
+        event = (row.get("eventType") or {}).get("name")
+        color = colors.get((row.get("color") or {}).get("code"))
+        headline = row.get("headline")
+        if event and color:
+            name = event + color + "预警"
+        elif headline:
+            name = headline
+        else:
+            continue
+        key = (name, row.get("severity"))
+        if key not in seen:
+            seen.add(key)
+            result.append("⚠️ " + name)
+    return result
+
 
 def num(v):
     return isinstance(v, (int, float)) and not isinstance(v, bool)
@@ -38,43 +56,50 @@ def weather_sections(w, cfg):
     if not w:
         return ["天气暂时无法获取"], [], []
     c, d, p = w.get("current",{}), w.get("today",{}), w.get("previous",{})
-    code = c.get("weather_code")
+    condition = c.get("condition")
     place = w.get("place") or "当地"
-    basic.append(f"{icon(code)} {place}")
-    t = c.get("temperature_2m")
+    basic.append(f"{icon(condition)} {place}")
+    t = c.get("temperature")
     if "current" in fields:
-        text = " ".join(x for x in [label(code), f"{fmt(t)}℃" if num(t) else ""] if x)
+        text = " ".join(x for x in [c.get("text"), f"{fmt(t)}℃" if num(t) else ""] if x)
         if text: basic.append("当前：" + text)
-    hi, lo = d.get("temperature_2m_max"), d.get("temperature_2m_min")
+    hi, lo = d.get("temperature"), d.get("templow")
     if "today" in fields:
-        today_label = label(d.get("weather_code"))
+        today_label = d.get("text")
         if "current" in fields and today_label and today_label == label(code) and num(lo) and num(hi):
             today_label = ""
         text = " ".join(x for x in [today_label, f"{fmt(lo)}～{fmt(hi)}℃" if num(lo) and num(hi) else ""] if x)
         if text: basic.append("今日：" + text)
     parts = []
-    if "feels_like" in fields and num(c.get("apparent_temperature")): parts.append(f"体感 {fmt(c['apparent_temperature'])}℃")
-    if "humidity" in fields and num(c.get("relative_humidity_2m")): parts.append(f"湿度 {fmt(c['relative_humidity_2m'])}%")
+    if "feels_like" in fields and num(c.get("feels_like")): parts.append(f"体感 {fmt(c['feels_like'])}℃")
+    if "humidity" in fields and num(c.get("humidity")): parts.append(f"湿度 {fmt(c['humidity'])}%")
     if parts: basic.append(" · ".join(parts))
     if "wind" in fields:
-        text = wind(c.get("wind_direction_10m"), c.get("wind_speed_10m"))
+        text = wind(c.get("wind_bearing"), c.get("wind_speed"))
         if text: basic.append(text)
-    if "sun" in fields and d.get("sunrise") and d.get("sunset"):
-        basic.append(f"日出 {d['sunrise'][-5:]} · 日落 {d['sunset'][-5:]}")
-    rain = d.get("precipitation_probability_max")
-    if "rain" in fields and num(rain) and rain >= 60:
-        alerts.append(f"☔ 降水概率 {fmt(rain)}%")
-        advice.append("出门带伞")
-    old = p.get("temperature_2m_max")
-    if "cooling" in fields and num(old) and num(hi) and old-hi >= 5:
-        alerts.append(f"🌡️ 最高气温较昨日下降{fmt(old-hi)}℃")
+    sunrise, sunset = clock(d.get("sunrise")), clock(d.get("sunset"))
+    if "sun" in fields and sunrise and sunset:
+        basic.append(f"日出 {sunrise} · 日落 {sunset}")
+    alerts.extend(official_alert_lines(w.get("official_alerts", [])))
+    if "rain" in fields:
+        rain_parts = []
+        for title, key in (("白天","daytime_probability"),("夜间","nighttime_probability")):
+            rain = d.get(key)
+            if num(rain) and rain >= 60:
+                rain_parts.append(f"{title} {fmt(rain)}%")
+        if rain_parts:
+            alerts.append("☔ 降水概率 " + " · ".join(rain_parts))
+            advice.append("出门带伞")
+    old = p.get("temperature_max")
+    if "cooling" in fields and p.get("consistent") and num(old) and num(hi) and old-hi >= 5:
+        alerts.append(f"🌡️ 最高气温较昨日附近站点低{fmt(old-hi)}℃")
         advice.append("注意添衣保暖")
-    uv = d.get("uv_index_max")
+    uv = d.get("uv_index")
     if "uv" in fields and num(uv) and uv >= 6: alerts.append(f"☀️ 紫外线较强（{fmt(uv)}）")
     vis = c.get("visibility")
-    if "visibility" in fields and num(vis) and vis < 1000: alerts.append(f"🌫️ 能见度较低（{fmt(vis)} 米）")
+    if "visibility" in fields and num(vis) and vis < 1: alerts.append(f"🌫️ 能见度较低（{fmt(vis*1000)} 米）")
     pm = w.get("pm2_5")
-    if "air" in fields and num(pm) and pm > 75: alerts.append(f"😷 PM2.5 预测浓度偏高（{fmt(pm)} μg/m³）")
+    if "air" in fields and num(pm) and pm > 75: alerts.append(f"😷 PM2.5 浓度偏高（{fmt(pm)} μg/m³）")
     if num(hi) and num(lo) and hi-lo >= 10: advice.append("早晚温差较大，适时增减衣物")
     return basic, alerts, ["，".join(advice) + "。"] if advice else []
 
@@ -102,4 +127,6 @@ def render(today, weather, cfg):
         else:
             sections.append(body)
         previous = group
+    if weather and weather.get("source") == "qweather" and any(blocks[k] for k in ("weather","alerts","advice") if k in cfg["modules"]):
+        sections.append("天气来源：和风天气 https://developer.qweather.com/attribution.html")
     return "\n\n".join(sections)

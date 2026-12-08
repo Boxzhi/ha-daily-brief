@@ -11,7 +11,7 @@ from .notification_catalog import discoverable_entity, blocked_action, check_rou
 from homeassistant.util import dt as dt_util
 from .calendar_ui import lunar_months
 from .const import DOMAIN, settings, DEFAULTS
-from .geocoding import normalize_results, RESULT_COUNT
+from .geocoding import normalize_results
 from .profiles import migrate, normalize_audience, normalize_collection, collection_changes
 from .settings_config import section_view, flag
 from .record_config import RecordValidationError, normalize_record, normalize_records, record_view
@@ -272,12 +272,11 @@ async def weather_search(hass,connection,msg):
     if len(query)<2 or len(query)>80:
         connection.send_error(msg["id"],"invalid_query","请输入有效地点")
         return
-    from homeassistant.helpers.aiohttp_client import async_get_clientsession
-    from .weather import request
-    data=await request(async_get_clientsession(hass),"https://geocoding-api.open-meteo.com/v1/search",
-                       {"name":query,"count":RESULT_COUNT,"language":"zh","format":"json"})
-    if not data:
-        connection.send_error(msg["id"],"search_failed","地点搜索服务暂不可用，请稍后重试")
+    from .weather import search_places
+    try:
+        data=await search_places(hass,query)
+    except Exception:
+        connection.send_error(msg["id"],"search_failed","和风天气地点搜索暂不可用，请确认集成已加载")
         return
     connection.send_result(msg["id"],normalize_results(data))
 
