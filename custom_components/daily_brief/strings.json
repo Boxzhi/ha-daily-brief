@@ -23,7 +23,8 @@
           "modules": "消息模块管理",
           "notification": "通知设置",
           "preview": "消息预览"
-        }
+        },
+        "description": "[打开完整配置中心](/daily-brief-config) · 下方为原生兼容入口。"
       },
       "basic": {
         "title": "基础设置",

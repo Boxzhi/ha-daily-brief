@@ -130,3 +130,36 @@ def test_lunar_calendar_metadata():
     assert all(m["days"] in (29,30) for m in months)
     assert all(0 <= m["past_days"] <= m["days"] for m in months)
     assert len(lunar_months(2024,date(2025,1,1)))==12
+
+def test_unified_settings_basic_and_weather():
+    import pytest
+    from daily_brief.settings_config import section_view, normalize_section
+    from daily_brief.const import DEFAULTS
+    basic=section_view("basic",DEFAULTS)
+    assert normalize_section("basic",basic)["send_time"]=="07:27:00"
+    with pytest.raises(ValueError):
+        normalize_section("basic",{**basic,"catchup_until":"06:30"})
+    weather=section_view("weather",DEFAULTS)
+    assert normalize_section("weather",weather)["use_home"] is True
+    with pytest.raises(ValueError):
+        normalize_section("weather",{**weather,"use_home":False,"latitude":91,"longitude":0})
+    assert normalize_section("weather",{**weather,"use_home":False,"latitude":0,"longitude":0})["latitude"]==0
+
+def test_unified_fixed_modules_and_notification():
+    import pytest
+    from daily_brief.settings_config import section_view, normalize_section
+    from daily_brief.const import DEFAULTS, MODULES
+    order=list(reversed(MODULES))
+    result=normalize_section("modules",{"module_order":order,"modules":["date","growth"]})
+    assert result["modules"]==["growth","date"]
+    assert result["module_order"]==order
+    with pytest.raises(ValueError):
+        normalize_section("modules",{"module_order":["date"],"modules":["date"]})
+    current=section_view("notification",DEFAULTS)
+    assert normalize_section("notification",current)=={"channel":"none"}
+    configured={**current,"channel":"script","notification_action":"script.example","notification_data":{"level":"normal"}}
+    assert normalize_section("notification",configured,lambda d,s:d=="script" and s=="example")["notification_data"]=={"level":"normal"}
+    with pytest.raises(ValueError):
+        normalize_section("notification",{**configured,"notification_action":"script.reload"},lambda d,s:True)
+    with pytest.raises(ValueError):
+        normalize_section("notification",{**configured,"message_field":"title"},lambda d,s:True)

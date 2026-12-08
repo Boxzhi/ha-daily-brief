@@ -35,3 +35,8 @@ def test_panel_api_contract():
     ]
     assert revision([{"name": "A", "date": "2000-01-01"}]) == revision([{"date": "2000-01-01", "name": "A"}])
     assert revision([{"name": "A"}, {"name": "B"}]) != revision([{"name": "B"}, {"name": "A"}])
+
+def test_unified_panel_commands():
+    from custom_components.daily_brief.panel import save_settings, preview, manual_send
+    assert [x._ws_command for x in (save_settings,preview,manual_send)]==[
+        "daily_brief/settings/save","daily_brief/preview","daily_brief/send"]

@@ -8,20 +8,30 @@ test.beforeEach(async ({page})=>{
   await page.evaluate(()=>{
     const records={anniversaries:[{name:"A",enabled:true,calendar:"solar",date:"2000-01-01",leap:false,mode:"elapsed",remind_days:365},{name:"B",enabled:true,calendar:"solar",date:"2001-02-03",leap:false,mode:"elapsed",remind_days:365}],birthdays:[],growth:[]};
     const revisions={anniversaries:"1",birthdays:"1",growth:"1"};
+    const order=["date","weather","alerts","advice","anniversaries","birthdays","growth"];
+    const settings={basic:{auto:true,title:"每日早报",send_time:"07:27:00",weekdays:["0","1","2","3","4","5","6"],catchup:true,catchup_until:"10:00:00"},
+      weather:{use_home:true,latitude:null,longitude:null,place:"",weather_fields:["current","today"]},
+      modules:{module_order:order,modules:[...order]},
+      notification:{channel:"none",notification_action:"",notify_entities:[],include_title:true,message_field:"message",title_field:"title",notification_data:{}}};
+    const settings_revisions={basic:"1",weather:"1",modules:"1",notification:"1"};
+    window.sent=0;
     document.querySelector("daily-brief-records").hass={callWS:async msg=>{
-      const snapshot=()=>({today:"2026-12-07",records:JSON.parse(JSON.stringify(records)),revisions:{...revisions}});
+      const snapshot=()=>({today:"2026-12-07",records:JSON.parse(JSON.stringify(records)),revisions:{...revisions},settings:JSON.parse(JSON.stringify(settings)),settings_revisions:{...settings_revisions},time_zone:"Asia/Shanghai",notification_actions:{script:["script.example"],notify:["notify.example"]}});
       if(msg.type.endsWith("/get"))return snapshot();
+      if(msg.type==="daily_brief/settings/save"){settings[msg.section]=msg.settings;settings_revisions[msg.section]="2";return snapshot()}
+      if(msg.type==="daily_brief/preview")return {title:settings.basic.title,message:"示例早报"};
+      if(msg.type==="daily_brief/send"){window.sent++;return {status:"dispatched"}}
       if(msg.type.endsWith("/validate"))return msg.record;
       if(msg.type.endsWith("/save")){records[msg.kind]=msg.records;revisions[msg.kind]="2";return snapshot()}
       if(msg.type.endsWith("/lunar"))return Array.from({length:13},(_,i)=>({month:i<2?i+1:i===2?2:i,leap:i===2,days:i===2?29:30,past_days:29,weekday:0}));
       throw Error("Unexpected message");
     }};
   });
-  await expect(page.getByRole("heading",{name:"纪念日管理"})).toBeVisible();
-  await expect(page.locator(".row")).toHaveCount(2);
+  await expect(page.getByRole("heading",{name:"Daily Brief"})).toBeVisible();
+  await expect(page.locator("[data-tab]")).toHaveCount(8);
 });
 test("year jump and leap-day selection, batch save",async({page})=>{
-  await page.getByRole("button",{name:"成长记录",exact:true}).click();
+  await page.locator('[data-tab="growth"]').click();
   await page.locator("#add").click();
   await page.locator('[data-key=name]').fill("示例");
   await page.locator("#date").click();
@@ -39,7 +49,7 @@ test("year jump and leap-day selection, batch save",async({page})=>{
   await expect(page.locator("#save")).toBeDisabled();
 });
 test("lunar leap month and invalid day excluded",async({page})=>{
-  await page.getByRole("button",{name:"生日管理",exact:true}).click();
+  await page.locator('[data-tab="birthdays"]').click();
   await page.locator("#add").click();
   await page.locator('[data-key=name]').fill("示例");
   await page.locator('[data-key=calendar]').selectOption("lunar");
@@ -54,6 +64,7 @@ test("lunar leap month and invalid day excluded",async({page})=>{
   await expect(page.locator(".row")).toContainText("农历 闰 2023-02-29");
 });
 test("drag reorder and discard",async({page})=>{
+  await page.locator('[data-tab="anniversaries"]').click();
   const handle=page.locator(".handle").first(),last=page.locator(".row").last();
   const a=await handle.boundingBox(),b=await last.boundingBox();
   await page.mouse.move(a.x+a.width/2,a.y+a.height/2);
@@ -65,8 +76,57 @@ test("drag reorder and discard",async({page})=>{
   await expect(page.locator(".row").first()).toContainText("A");
 });
 test("birthdays forbid future dates",async({page})=>{
-  await page.getByRole("button",{name:"生日管理",exact:true}).click();
+  await page.locator('[data-tab="birthdays"]').click();
   await page.locator("#add").click();
   await page.locator("#date").click();
   await expect(page.locator('[data-day="8"]')).toBeDisabled();
+});
+
+test("all eight entries and saved basic settings",async({page})=>{
+  await page.locator('[data-tab="basic"]').click();
+  await page.locator('[data-setting="title"]').fill("测试早报");
+  await page.locator("#save").click();
+  await expect(page.locator("#save")).toBeDisabled();
+  await page.locator("#back").click();
+  await page.locator('[data-tab="weather"]').click();
+  await page.locator('[data-setting="use_home"]').uncheck();
+  await expect(page.locator('[data-setting="latitude"]')).toBeVisible();
+  await page.locator('[data-setting="latitude"]').fill("28");
+  await page.locator('[data-setting="longitude"]').fill("116");
+  await page.locator("#save").click();
+  await expect(page.locator("#save")).toBeDisabled();
+  await page.locator("#back").click();
+  await page.locator('[data-tab="preview"]').click();
+  await expect(page.locator(".preview")).toContainText("测试早报");
+  await expect(page.locator("#send")).toBeDisabled();
+});
+test("fixed modules toggle and sort",async({page})=>{
+  await page.locator('[data-tab="modules"]').click();
+  await expect(page.locator(".row")).toHaveCount(7);
+  await page.locator('[data-value="weather"]').uncheck();
+  await page.locator(".handle").first().focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.locator(".row").first()).toContainText("天气信息");
+  await expect(page.locator('[data-value="weather"]')).not.toBeChecked();
+  await page.locator("#save").click();
+  await expect(page.locator("#save")).toBeDisabled();
+  await expect(page.locator(".row")).toHaveCount(7);
+});
+test("notification parameters and confirmed send",async({page})=>{
+  await page.locator('[data-tab="notification"]').click();
+  await page.locator('[data-setting="channel"]').selectOption("script");
+  await page.locator('[data-setting="notification_action"]').selectOption("script.example");
+  await page.locator("#extra").fill('{"level":"normal"}');
+  await page.locator("#save").click();
+  await expect(page.locator("#save")).toBeDisabled();
+  await page.locator("#back").click();
+  await page.locator('[data-tab="preview"]').click();
+  await expect(page.locator(".preview")).toContainText("示例早报");
+  page.once("dialog",d=>d.dismiss());
+  await page.locator("#send").click();
+  expect(await page.evaluate(()=>window.sent)).toBe(0);
+  page.once("dialog",d=>d.accept());
+  await page.locator("#send").click();
+  await expect(page.getByRole("status")).toContainText("通知动作已执行");
+  expect(await page.evaluate(()=>window.sent)).toBe(1);
 });

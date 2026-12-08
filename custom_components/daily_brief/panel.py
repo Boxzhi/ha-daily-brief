@@ -9,10 +9,11 @@ from homeassistant.core import callback
 from homeassistant.util import dt as dt_util
 from .calendar_ui import lunar_months
 from .const import DOMAIN, settings
+from .settings_config import SECTIONS, normalize_section, section_view
 from .record_config import RecordValidationError, normalize_record, normalize_records, record_view
 
 PANEL_PATH = "daily-brief-config"
-ASSET = "/daily_brief_assets/records-v014.js"
+ASSET = "/daily_brief_assets/records-v015.js"
 KINDS = ("anniversaries", "birthdays", "growth")
 
 def revision(records):
@@ -26,6 +27,10 @@ def send_snapshot(hass, connection, msg, entry):
     cfg = settings(entry)
     connection.send_result(msg["id"], {
         "today": dt_util.now().date().isoformat(),
+        "settings": {section: section_view(section, cfg) for section in SECTIONS},
+        "settings_revisions": {section: revision(section_view(section, cfg)) for section in SECTIONS},
+        "time_zone": hass.config.time_zone,
+        "notification_actions": {domain: sorted(f"{domain}.{service}" for service in hass.services.async_services().get(domain, {}) if service not in {"turn_on","turn_off","toggle","reload"}) for domain in ("notify","script")},
         "records": {kind: [record_view(kind, r) for r in cfg[kind]] for kind in KINDS},
         "revisions": {kind: revision(cfg[kind]) for kind in KINDS},
     })
@@ -86,11 +91,67 @@ async def get_lunar_months(hass, connection, msg):
     months = await hass.async_add_executor_job(lunar_months, msg["year"], dt_util.now().date())
     connection.send_result(msg["id"], months)
 
+@websocket_api.websocket_command({"type": "daily_brief/settings/save", vol.Required("section"): vol.In(tuple(SECTIONS)),
+    vol.Required("revision"): str, vol.Required("settings"): dict})
+@websocket_api.require_admin
+@callback
+def save_settings(hass, connection, msg):
+    entry = entry_for(hass)
+    if entry is None:
+        connection.send_error(msg["id"], "not_found", "Daily Brief is not configured")
+        return
+    section = msg["section"]
+    if revision(section_view(section, settings(entry))) != msg["revision"]:
+        connection.send_error(msg["id"], "conflict", "配置已在其他页面修改，请重新加载")
+        return
+    try:
+        values = normalize_section(section, msg["settings"], hass.services.has_service)
+    except (ValueError, TypeError, KeyError, OverflowError) as exc:
+        connection.send_error(msg["id"], "invalid_settings", str(exc) if isinstance(exc, ValueError) else "配置无效")
+        return
+    hass.config_entries.async_update_entry(entry, options={**entry.options, **values})
+    send_snapshot(hass, connection, msg, entry)
+
+@websocket_api.websocket_command({"type": "daily_brief/preview"})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def preview(hass, connection, msg):
+    entry = entry_for(hass)
+    runtime = hass.data.get(DOMAIN, {}).get(entry.entry_id) if entry else None
+    if runtime is None:
+        connection.send_error(msg["id"], "not_loaded", "Daily Brief 尚未加载")
+        return
+    try:
+        result = await runtime.preview()
+    except Exception:
+        connection.send_error(msg["id"], "preview_failed", "生成预览失败")
+        return
+    connection.send_result(msg["id"], result)
+
+@websocket_api.websocket_command({"type": "daily_brief/send", vol.Required("confirmed"): bool})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def manual_send(hass, connection, msg):
+    if not msg["confirmed"]:
+        connection.send_error(msg["id"], "confirmation_required", "请确认发送")
+        return
+    entry = entry_for(hass)
+    runtime = hass.data.get(DOMAIN, {}).get(entry.entry_id) if entry else None
+    if runtime is None:
+        connection.send_error(msg["id"], "not_loaded", "Daily Brief 尚未加载")
+        return
+    try:
+        await runtime.send()
+    except Exception:
+        connection.send_error(msg["id"], "send_failed", "发送失败或结果不确定，请先核实接收端")
+        return
+    connection.send_result(msg["id"], {"status": runtime.status})
+
 async def setup_panel(hass):
     await hass.http.async_register_static_paths([
         StaticPathConfig(ASSET, str(Path(__file__).parent / "frontend" / "records.js"), False)
     ])
-    for handler in (get_records, validate_record, save_records, get_lunar_months):
+    for handler in (get_records, validate_record, save_records, get_lunar_months, save_settings, preview, manual_send):
         websocket_api.async_register_command(hass, handler)
 
 @callback
