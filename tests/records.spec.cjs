@@ -19,6 +19,9 @@ test.beforeEach(async ({page})=>{
     document.querySelector("daily-brief-records").hass={
       states:{
         "script.wechat_demo":{state:"off",attributes:{friendly_name:"示例微信通知"}},
+        "script.wechat_demo_send_one":{state:"off",attributes:{friendly_name:"微信发送（内部）"}},
+        "notify.xiaomi_cn_reset":{state:"unknown",attributes:{friendly_name:"净水器重置滤芯"}},
+        "notify.phone":{state:"unknown",attributes:{friendly_name:"手机"}},
         "select.wechat_active_target":{state:"a@im.wechat",attributes:{friendly_name:"示例甲 Active Target",options:["a@im.wechat"]}},
         "select.wechat_active_target_2":{state:"b@im.wechat",attributes:{friendly_name:"示例乙 Active Target",options:["b@im.wechat"]}},
         "person.example":{state:"home",attributes:{friendly_name:"示例成员"}}
@@ -26,10 +29,11 @@ test.beforeEach(async ({page})=>{
       services:{script:{
         example:{fields:{message:{},title:{},recipient:{},event_key:{},ttl_seconds:{}}},
         wechat_demo:{fields:{message:{},title:{},recipient:{},event_key:{},ttl_seconds:{},level:{default:"normal"}}},
+        wechat_demo_send_one:{fields:{message:{},recipient:{}}},
         untyped:{}
-      },notify:{example:{fields:{message:{}}}}},
+      },notify:{example:{fields:{message:{}}},mobile_app_phone:{fields:{message:{}}},notify:{fields:{message:{}}},send_message:{fields:{message:{}}}}},
       callWS:async msg=>{
-      const snapshot=()=>({today:"2026-12-07",records:JSON.parse(JSON.stringify(records)),revisions:{...revisions},settings:JSON.parse(JSON.stringify(settings)),settings_revisions:{...settings_revisions},collections:JSON.parse(JSON.stringify(collections)),config_revision:"1",default_profile_id:"p",history:[],time_zone:"Asia/Shanghai",profile_defaults:{auto:true,title:"每日早报",send_time:"07:27:00",weekdays:["0","1","2","3","4","5","6"],catchup:true,catchup_until:"10:00:00"},notification_actions:{script:["script.example","script.wechat_demo","script.untyped"],notify:["notify.example"]}});
+      const snapshot=()=>({today:"2026-12-07",records:JSON.parse(JSON.stringify(records)),revisions:{...revisions},settings:JSON.parse(JSON.stringify(settings)),settings_revisions:{...settings_revisions},collections:JSON.parse(JSON.stringify(collections)),config_revision:"1",default_profile_id:"p",history:[],time_zone:"Asia/Shanghai",profile_defaults:{auto:true,title:"每日早报",send_time:"07:27:00",weekdays:["0","1","2","3","4","5","6"],catchup:true,catchup_until:"10:00:00"},notification_entities:[{entity_id:"notify.phone",platform:"mobile_app",name:"手机"}],notification_actions:{script:["script.example","script.wechat_demo","script.wechat_demo_send_one","script.untyped"],notify:["notify.example","notify.mobile_app_phone","notify.notify","notify.send_message"]}});
       window.calls.push(msg);
       if(msg.type.endsWith("/get"))return snapshot();
       if(msg.type==="daily_brief/settings/save"){settings[msg.section]=msg.settings;settings_revisions[msg.section]="2";return snapshot()}
@@ -168,7 +172,10 @@ test("unknown action requires explicit routing and modal footer stays visible",a
   await page.locator('[data-tab="recipients"]').click();
   await page.locator("#add").click();
   await page.locator('[data-c="name"]').fill("示例丙");
-  await page.locator("#delivery-route").selectOption("script:script.untyped");
+  await page.locator("#delivery-route").selectOption("__manual_route__");
+  await page.locator("#manual-action").fill("script.untyped");
+  page.once("dialog",d=>d.accept());
+  await page.locator("#use-manual-action").click();
   await expect(page.locator('[data-c="message_field"]')).toBeVisible();
   await page.locator("#collection-form button[type=submit]").click();
   await expect(page.locator("#collection-error")).toContainText("请配置定向参数");
@@ -251,4 +258,24 @@ test("one record omits handle, locale sets calendar order",async({page})=>{
   await page.evaluate(()=>{document.querySelector("daily-brief-records")._hass.locale={first_weekday:"monday",language:"zh-CN"}});
   await page.locator("#date").click();
   await expect(page.locator(".weekday").first()).toHaveText("一");
+});
+
+test("notification catalog filters device operations, internal scripts and generic routes; searches IDs",async({page})=>{
+  await page.locator('[data-tab="recipients"]').click();
+  await page.locator("#add").click();
+  const select=page.locator("#delivery-route");
+  await expect(select.locator('option[value="script:script.wechat_demo"]')).toHaveText("示例微信通知");
+  await expect(select.locator('option[value="entity:notify.phone"]')).toHaveText("手机");
+  for(const value of ["entity:notify.xiaomi_cn_reset","script:script.wechat_demo_send_one","script:script.untyped","action:notify.notify","action:notify.send_message","action:notify.mobile_app_phone"]){
+    await expect(select.locator('option[value="'+value+'"]')).toHaveCount(0)
+  }
+  await expect(select.locator("optgroup")).toHaveCount(4);
+  await expect(page.locator('[data-c="place"]')).not.toBeVisible();
+  await page.locator("#route-search").fill("wechat_demo");
+  await expect(select.locator('option[value="script:script.wechat_demo"]')).toHaveCount(1);
+  await expect(select.locator('option[value="entity:notify.phone"]')).toHaveCount(0);
+  await select.selectOption("script:script.wechat_demo");
+  await expect(page.locator("#target-choice option")).toHaveCount(4);
+  await page.locator("#advanced-settings summary").click();
+  await expect(page.locator('[data-c="place"]')).toBeVisible();
 });

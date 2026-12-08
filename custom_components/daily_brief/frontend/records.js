@@ -34,6 +34,8 @@ function solarMonth(y,m,today,future){
   return {month:m,leap:false,days,past_days:past,weekday};
 }
 const styles=`
+#collection-editor .fields{gap:9px}#collection-editor .group-title{margin:8px 0 2px}#collection-editor .switch-line{min-height:36px}#collection-editor label.field{gap:4px}#collection-editor .route-search{display:grid;gap:6px}#collection-editor .route-search input{min-height:36px}#collection-editor .advanced-fields{gap:8px}#collection-editor .error:empty{display:none}
+
 select{height:40px!important;min-height:40px!important;-webkit-appearance:none;appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 24 24'%3E%3Cpath d='m7 10 5 5 5-5' fill='none' stroke='%23999' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")!important;background-repeat:no-repeat!important;background-position:right 8px center!important;padding-right:32px!important}#collection-editor[open],#editor[open]{display:flex;flex-direction:column;overflow:hidden;max-height:75dvh}#collection-form,#edit-form{display:flex;flex-direction:column;min-height:0;overflow:hidden}#collection-form .dialog-scroll,#edit-form .fields{overflow:auto;min-height:0;overscroll-behavior:contain;padding:3px;flex:1}#collection-form .footer,#edit-form .footer{flex:none;margin-top:10px}#collection-editor h2,#editor h2{flex:none}#collection-form .fields{margin:8px 0}details#advanced-settings{border-top:1px solid var(--divider-color);padding-top:12px}details summary{cursor:pointer;padding:8px 0}details .advanced-fields{padding-top:4px}
 
 :host{display:block;height:100%;color:var(--primary-text-color);font-family:var(--paper-font-body1_-_font-family,inherit);font-size:14px}
@@ -126,7 +128,7 @@ class DailyBriefRecords extends HTMLElement{
     const k=this.kind;
     const defaults=k==="recipients"?{name:"",enabled:true,location_mode:"home",fallback_mode:"home",fallback_place:"",location_entity:"",latitude:null,longitude:null,place:"",channel:"script",notification_action:"",notify_entities:[],include_title:true,message_field:"message",title_field:"title",notification_data:{},target_field:"",target_value:"",event_key_field:"",ttl_field:"",dedicated:false}:{...clone(this.snapshot.profile_defaults||{title:"每日早报",send_time:"07:27:00",weekdays:["0","1","2","3","4","5","6"],catchup:true,catchup_until:"10:00:00"}),name:"",enabled:true,auto:true,recipient_ids:[],modules:Object.keys(MODULES),module_order:Object.keys(MODULES),weather_fields:Object.keys(WEATHER).filter(x=>x!=="sun")};
     this.collectionIndex=index;this.collectionEdit=copy||(index>=0?clone(this.collections[k][index]):defaults);
-    this.collectionExtra=JSON.stringify(this.collectionEdit.notification_data||{},null,2);this.collectionAdvanced=false;this.manualTarget=false;
+    this.collectionExtra=JSON.stringify(this.collectionEdit.notification_data||{},null,2);this.collectionAdvanced=false;this.manualTarget=false;this.routeSearch="";this.manualRoute=false;this.manualAction="";
     this.root.querySelector("#dialogs").innerHTML='<dialog id="collection-editor"></dialog>';
     this.renderCollectionEditor();this.root.querySelector("#collection-editor").showModal();
   }
@@ -148,14 +150,64 @@ class DailyBriefRecords extends HTMLElement{
     return flattened
   }
   routeValue(r){return r.channel==="entity"?(r.legacy?"legacy-entity":r.notify_entities?.[0]?"entity:"+r.notify_entities[0]:""):r.notification_action?r.channel+":"+r.notification_action:""}
-  routeOptions(r){
-    const opts={"":"请选择"};
-    for(const [id,s] of Object.entries(this._hass.states||{}))if(id.startsWith("notify."))opts["entity:"+id]=(s.attributes?.friendly_name||id)+" · "+id;
-    for(const [domain,channel] of [["script","script"],["notify","action"]])for(const id of this.snapshot.notification_actions?.[domain]||[]){
-      const s=this._hass.states?.[id];opts[channel+":"+id]=(s?.attributes?.friendly_name?s.attributes.friendly_name+" · ":"")+id
+  routeCatalog(){
+    const groups={script:[],mobile:[],other:[]};
+    const states=this._hass.states||{};
+    const entities=this.snapshot.notification_entities||[];
+    const internal=(id,name)=>/内部|internal|(?:^|_)send_one(?:_|$)/i.test(id+" "+name);
+    const blocked=id=>["notify.notify","notify.send_message"].includes(id)||/^(notify)\.(?:xiaomi|miot|yunmai|linp|linptech|ftd|isa|loock|yeelink)(?:_|\.)/i.test(id);
+    const add=(group,value,name,id)=>groups[group].push({value,name,id});
+    for(const e of entities){
+      if(blocked(e.entity_id))continue;
+      add(e.platform==="mobile_app"?"mobile":"other","entity:"+e.entity_id,e.name||e.entity_id,e.entity_id)
     }
-    const current=this.routeValue(r);if(current&&!opts[current])opts[current]=r.legacy&&r.channel==="entity"?"原通知实体":r.notification_action||r.notify_entities?.[0]||"原通知目标";
-    return opts
+    for(const [domain,channel] of [["script","script"],["notify","action"]]){
+      for(const id of this.snapshot.notification_actions?.[domain]||[]){
+        if(blocked(id))continue;
+        const [,service]=id.split("."),meta=(this._hass.services||{})[domain]?.[service]||this.serviceDescriptions?.[domain]?.[service];
+        const name=states[id]?.attributes?.friendly_name||meta?.name||id;
+        if(channel==="script"&&internal(id,name))continue;
+        const f=this.actionFields(id);
+        const message=Object.keys(f).some(k=>["message","text","body","content"].includes(k));
+        if(!message)continue;
+        // Prefer the registered mobile entity when the matching legacy mobile action exists.
+        if(id.startsWith("notify.mobile_app_")&&entities.some(e=>e.platform==="mobile_app"&&e.entity_id==="notify."+id.slice("notify.mobile_app_".length)))continue;
+        add(channel==="script"?"script":id.startsWith("notify.mobile_app_")?"mobile":"other",channel+":"+id,name,id)
+      }
+    }
+    for(const rows of Object.values(groups)){
+      const names=rows.map(x=>x.name);
+      for(const x of rows)if(names.filter(n=>n===x.name).length>1)x.name+=" · "+x.id;
+      rows.sort((a,b)=>a.name.localeCompare(b.name,"zh-CN"));
+    }
+    return groups
+  }
+  routeOptions(r){
+    const catalog=this.routeCatalog(),current=this.routeValue(r),q=this.routeSearch.trim().toLowerCase();
+    const groups=[["自定义通知脚本",catalog.script],["移动设备通知",catalog.mobile],["其他通知",catalog.other]];
+    const all=groups.flatMap(([,rows])=>rows);
+    let html='<option value="">请选择</option>';
+    for(const [name,rows] of groups){
+      const filtered=rows.filter(x=>x.value===current||!q||[x.name,x.id].some(v=>v.toLowerCase().includes(q)));
+      if(filtered.length)html+='<optgroup label="'+name+'">'+filtered.map(x=>'<option value="'+esc(x.value)+'" '+(!this.manualRoute&&x.value===current?'selected':'')+'>'+esc(x.name)+'</option>').join("")+'</optgroup>';
+    }
+    if(current&&!all.some(x=>x.value===current)&&!this.manualRoute){
+      html+='<optgroup label="已配置动作"><option value="'+esc(current)+'" selected>'+esc(this._hass.states?.[r.notification_action]?.attributes?.friendly_name||r.notification_action||r.notify_entities?.[0]||"原通知目标")+'</option></optgroup>'
+    }
+    return html+'<optgroup label="高级"><option value="__manual_route__" '+(this.manualRoute?'selected':'')+'>手动配置通知动作</option></optgroup>'
+  }
+  applyManualRoute(r){
+    const id=this.manualAction.trim(),domain=id.split(".")[0],channel=domain==="script"?"script":domain==="notify"?"action":"";
+    const d=this.root.querySelector("#collection-editor");
+    const error=d.querySelector("#collection-error");
+    if(!channel||!this.snapshot.notification_actions?.[domain]?.includes(id)||["notify.notify","notify.send_message"].includes(id)){
+      error.textContent="请输入已注册的专属通知脚本或通知动作";return
+    }
+    if(!confirm("请确认该动作仅用于消息通知，不会执行设备控制或非预期操作。")){
+      return
+    }
+    this.configureRoute(r,channel+":"+id);
+    this.manualRoute=true;this.manualAction=id;this.collectionAdvanced=true;this.renderCollectionEditor()
   }
   targetOptions(r){
     const fields=this.actionFields(r.notification_action),field=fields[r.target_field],opts={};
@@ -203,15 +255,13 @@ class DailyBriefRecords extends HTMLElement{
         const place=r.location_mode==="entity"?r.fallback_place:r.place;
         body+=this.searchMarkup()+(Number.isFinite(r.latitude)&&Number.isFinite(r.longitude)?'<div class="muted">已选地点：'+esc(place||"指定坐标")+' · '+esc(r.latitude)+', '+esc(r.longitude)+'</div>':"");
       }
-      body+=input("place","地区显示名称（可选）");
-      if(r.location_mode==="entity"&&r.fallback_mode==="custom")body+=input("fallback_place","备用地点显示名称（可选）");
       body+='<div class="group-title">通知渠道</div>';
-      let advanced=custom?input("latitude","纬度","number")+input("longitude","经度","number"):"";
+      let advanced=input("place","地区显示名称（可选）")+(r.location_mode==="entity"&&r.fallback_mode==="custom"?input("fallback_place","备用地点显示名称（可选）"):"")+(custom?input("latitude","纬度","number")+input("longitude","经度","number"):"");
       if(r.legacy){
         body+='<p class="notice">原通知目标可能群发。请新增独立接收人，再停用原目标。</p><div class="muted">'+esc(r.notification_action||(r.notify_entities||[]).join("、"))+'</div>';
       }else{
-        const route=this.routeValue(r);
-        body+='<label class="field">通知动作<select id="delivery-route">'+Object.entries(this.routeOptions(r)).map(([v,n])=>'<option value="'+esc(v)+'" '+(route===v?'selected':'')+'>'+esc(n)+'</option>').join("")+'</select></label>';
+        body+='<label class="field">通知动作<div class="route-search"><input id="route-search" type="search" placeholder="搜索通知动作" aria-label="搜索通知动作" value="'+esc(this.routeSearch)+'"><select id="delivery-route" aria-label="通知动作">'+this.routeOptions(r)+'</select></div></label>';
+        if(this.manualRoute)body+='<div class="bar"><input id="manual-action" aria-label="动作 ID" placeholder="script.xxx / notify.xxx" value="'+esc(this.manualAction)+'"><button id="use-manual-action" type="button">使用</button></div>';
       }
       if(r.channel==="entity"){
         advanced+=check("include_title","传递标题");
@@ -241,7 +291,10 @@ class DailyBriefRecords extends HTMLElement{
     }
     d.innerHTML='<h2>'+(this.collectionIndex<0?"添加":"编辑")+(k==="recipients"?"接收人":"通知方案")+'</h2><form id="collection-form"><div class="dialog-scroll"><div class="fields">'+body+'</div></div><div class="error" id="collection-error" role="alert"></div><div class="footer"><button type="button" id="collection-cancel">取消</button><button type="submit" class="primary">保存</button></div></form>';
     d.querySelector(".dialog-scroll").scrollTop=scroll;
-    const route=d.querySelector("#delivery-route");if(route)route.onchange=()=>{this.configureRoute(r,route.value);this.renderCollectionEditor()};
+    const route=d.querySelector("#delivery-route");if(route)route.onchange=()=>{if(route.value==="__manual_route__"){this.configureRoute(r,"");this.manualRoute=true;this.manualAction="";this.collectionAdvanced=true}else{this.manualRoute=false;this.manualAction="";this.configureRoute(r,route.value)}this.renderCollectionEditor()};
+    const search=d.querySelector("#route-search");if(search)search.oninput=()=>{this.routeSearch=search.value;route.innerHTML=this.routeOptions(r)};
+    const manual=d.querySelector("#manual-action");if(manual)manual.oninput=()=>{this.manualAction=manual.value};
+    const use=d.querySelector("#use-manual-action");if(use)use.onclick=()=>this.applyManualRoute(r);
     const target=d.querySelector("#target-choice");if(target)target.onchange=()=>{this.manualTarget=target.value==="__manual__";r.target_value=this.manualTarget?"":target.value;this.renderCollectionEditor()};
     const details=d.querySelector("#advanced-settings");if(details)details.ontoggle=()=>{this.collectionAdvanced=details.open};
     d.querySelectorAll("[data-c]").forEach(el=>{const key=el.dataset.c;el.addEventListener(el.type==="checkbox"||el.tagName==="SELECT"?"change":"input",()=>{const previous=r[key];r[key]=el.type==="checkbox"?el.checked:el.type==="number"?(el.value===""?null:Number(el.value)):el.value;
@@ -261,6 +314,7 @@ class DailyBriefRecords extends HTMLElement{
         if(k==="recipients"){
           r.notification_data=JSON.parse(this.collectionExtra||"{}");
           if(!r.notification_data||Array.isArray(r.notification_data)||typeof r.notification_data!=="object")throw Error("附加参数必须为 JSON 对象");
+          if(this.manualRoute&&(!r.notification_action||r.notification_action!==this.manualAction.trim()))throw Error("请先确认手动通知动作");
           if(r.target_field&&!String(r.target_value||"").trim())throw Error("接收目标不能为空");
           if(!r.legacy&&r.notification_action&&!r.target_field&&!r.dedicated)throw Error("请配置定向参数或确认该动作仅发送给此人");
         }

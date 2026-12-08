@@ -7,6 +7,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.util import dt as dt_util
+from .notification_catalog import device_route, blocked_action, GENERIC_ACTIONS
 from .const import DOMAIN, settings
 from .formatter import render
 from .weather import fetch_weather
@@ -139,12 +140,21 @@ class BriefRuntime:
         if channel=="none": raise HomeAssistantError("Notification channel is not configured")
         data=dict(recipient.get("notification_data",{}))
         if channel=="entity":
+            from homeassistant.helpers import entity_registry as er
+            registry=er.async_get(self.hass)
+            for entity_id in recipient["notify_entities"]:
+                entry=registry.async_get(entity_id)
+                if device_route(entity_id,entry.platform if entry else ""):
+                    raise HomeAssistantError("Device control entity is not a notification recipient")
             domain,service="notify","send_message"
             data["message"]=brief["message"]
             if recipient.get("include_title",True): data["title"]=brief["title"]
             target={"entity_id":recipient["notify_entities"]}
         else:
-            domain,service=recipient["notification_action"].split(".",1)
+            action=recipient["notification_action"]
+            if blocked_action(action) and not (recipient.get("legacy") and action in GENERIC_ACTIONS):
+                raise HomeAssistantError("Unsafe notification action")
+            domain,service=action.split(".",1)
             data[recipient.get("message_field","message")]=brief["message"]
             if recipient.get("title_field","title"):
                 data[recipient.get("title_field","title")]=brief["title"]

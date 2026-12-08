@@ -6,6 +6,8 @@ import probatio as vol
 from homeassistant.components import frontend, websocket_api
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.core import callback
+from homeassistant.helpers import entity_registry as er
+from .notification_catalog import discoverable_entity, blocked_action, check_route
 from homeassistant.util import dt as dt_util
 from .calendar_ui import lunar_months
 from .const import DOMAIN, settings, DEFAULTS
@@ -14,7 +16,7 @@ from .settings_config import section_view, flag
 from .record_config import RecordValidationError, normalize_record, normalize_records, record_view
 
 PANEL_PATH = "daily-brief-config"
-ASSET = "/daily_brief_assets/records-v021.js"
+ASSET = "/daily_brief_assets/records-v022.js"
 KINDS = ("anniversaries", "birthdays", "growth")
 
 def revision(records):
@@ -43,7 +45,17 @@ def send_snapshot(hass, connection, msg, entry):
     views={"basic":global_view(cfg)}
     runtime=hass.data.get(DOMAIN,{}).get(entry.entry_id)
 
+    registry=er.async_get(hass)
+    notification_entities=[]
+    for entity in registry.entities.values():
+        if entity.disabled_by is not None or not discoverable_entity(entity.entity_id,entity.platform):
+            continue
+        state=hass.states.get(entity.entity_id)
+        if state is not None:
+            notification_entities.append({"entity_id":entity.entity_id,"platform":entity.platform,
+                "name":state.attributes.get("friendly_name") or entity.name or entity.original_name or entity.entity_id})
     connection.send_result(msg["id"], {
+        "notification_entities":sorted(notification_entities,key=lambda r:(r["name"].casefold(),r["entity_id"])),
         "today": dt_util.now().date().isoformat(),
         "settings": views,
         "profile_defaults":{**section_view("basic",DEFAULTS),**section_view("modules",DEFAULTS),"weather_fields":DEFAULTS["weather_fields"]},
@@ -53,7 +65,7 @@ def send_snapshot(hass, connection, msg, entry):
         "default_profile_id":cfg["default_profile_id"],
         "history":list(reversed(runtime.meta.get("history",[]))) if runtime else [],
         "time_zone": hass.config.time_zone,
-        "notification_actions": {domain: sorted(f"{domain}.{service}" for service in hass.services.async_services().get(domain, {}) if service not in {"turn_on","turn_off","toggle","reload"}) for domain in ("notify","script")},
+        "notification_actions": {domain: sorted(f"{domain}.{service}" for service in hass.services.async_services().get(domain, {}) if not blocked_action(f"{domain}.{service}")) for domain in ("notify","script")},
         "records": {kind: [panel_record(kind, r) for r in cfg[kind]] for kind in KINDS},
         "revisions": {kind: revision(cfg[kind]) for kind in KINDS},
     })
@@ -164,6 +176,14 @@ def save_settings(hass, connection, msg):
     hass.config_entries.async_update_entry(entry, options={**cfg, **values})
     send_snapshot(hass, connection, msg, entry)
 
+def validate_routes(hass,kind,items,cfg):
+    if kind!="recipients":
+        return
+    old={r["id"]:r for r in cfg["recipients"]}
+    registry=er.async_get(hass)
+    for r in items:
+        check_route(r,old.get(r["id"],{}),registry,hass.services.has_service)
+
 @websocket_api.websocket_command({"type":"daily_brief/collections/validate",vol.Required("kind"):vol.In(("recipients","profiles")),
     vol.Required("revision"):str,vol.Required("items"):[dict]})
 @websocket_api.require_admin
@@ -178,7 +198,8 @@ def validate_collection(hass,connection,msg):
         connection.send_error(msg["id"],"conflict","配置已修改，请重新加载")
         return
     try:
-        normalize_collection(msg["kind"],msg["items"],cfg,hass.services.has_service)
+        normalized=normalize_collection(msg["kind"],msg["items"],cfg,hass.services.has_service)
+        validate_routes(hass,msg["kind"],normalized,cfg)
     except (ValueError,TypeError,KeyError,OverflowError) as exc:
         connection.send_error(msg["id"],"invalid_settings",str(exc) if isinstance(exc,ValueError) else "配置无效")
         return
@@ -199,6 +220,7 @@ def save_collection(hass,connection,msg):
         return
     try:
         result=normalize_collection(msg["kind"],msg["items"],cfg,hass.services.has_service)
+        validate_routes(hass,msg["kind"],result,cfg)
         changes=collection_changes(msg["kind"],result,cfg)
     except (ValueError,TypeError,KeyError,OverflowError) as exc:
         connection.send_error(msg["id"],"invalid_settings",str(exc) if isinstance(exc,ValueError) else "配置无效")

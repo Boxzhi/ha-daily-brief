@@ -49,15 +49,15 @@ jobs:
         with:
           category: integration
           ignore: brands
-  release_v021:
-    name: Release v0.2.1
+  release_v022:
+    name: Release v0.2.2
     needs: [tests, ui_schema, browser_ui, hassfest, hacs]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     permissions:
       contents: write
     concurrency:
-      group: daily-brief-release-v0.2.1
+      group: daily-brief-release-v0.2.2
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
@@ -72,12 +72,12 @@ jobs:
         run: |
           set -euo pipefail
           version=$(python -c 'import json; print(json.load(open("custom_components/daily_brief/manifest.json"))["version"])')
-          if [[ "$version" != "0.2.1" ]]; then
+          if [[ "$version" != "0.2.2" ]]; then
             echo "Only the target version is eligible for this job."
             exit 0
           fi
-          if gh release view v0.2.1 >/dev/null 2>&1; then
+          if gh release view v0.2.2 >/dev/null 2>&1; then
             echo "Release already exists."
             exit 0
           fi
-          gh release create v0.2.1 --target "$RELEASE_COMMIT" --title "Daily Brief v0.2.1" --notes "Simplified configuration center, automatic notification field discovery, recipient target selection, compact advanced settings and preserved weather locations. CI passed; live upgrade verification pending."
+          gh release create v0.2.2 --target "$RELEASE_COMMIT" --title "Daily Brief v0.2.2" --notes "Conservative notification discovery, searchable grouped actions, compact recipient editor, and unsafe route validation. CI passed; live upgrade verification pending."
