@@ -13,7 +13,7 @@ DISCOVERABLE_PLATFORMS = MESSAGE_PLATFORMS - {"notify", "rest", "persistent_noti
 GENERIC_ACTIONS = frozenset({"notify.notify", "notify.send_message"})
 CONTROL_SERVICES = frozenset({"turn_on","turn_off","toggle","reload"})
 DEVICE_PATTERN = re.compile(r"(^|[._])(?:xiaomi|miot|yunmai|linp|linptech|ftd|isa|loock|yeelink)(?:[._]|$)",re.I)
-INTERNAL_PATTERN = re.compile(r"(?:内部|internal|(?:^|_)send_one(?:_|$))",re.I)
+INTERNAL_PATTERN = re.compile(r"(?:内部|internal|(?:^|_)send_one(?:_|\s|$))",re.I)
 
 def device_route(entity_id, platform=""):
     return bool(DEVICE_PATTERN.search(entity_id) or re.search(r"xiaomi|miot|yunmai",platform,re.I))

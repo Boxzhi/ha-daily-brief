@@ -154,7 +154,7 @@ class DailyBriefRecords extends HTMLElement{
     const groups={script:[],mobile:[],other:[]};
     const states=this._hass.states||{};
     const entities=this.snapshot.notification_entities||[];
-    const internal=(id,name)=>/内部|internal|(?:^|_)send_one(?:_|$)/i.test(id+" "+name);
+    const internal=(id,name)=>/内部|internal|(?:^|_)send_one(?:_|\s|$)/i.test(id+" "+name);
     const blocked=id=>["notify.notify","notify.send_message"].includes(id)||/^(notify)\.(?:xiaomi|miot|yunmai|linp|linptech|ftd|isa|loock|yeelink)(?:_|\.)/i.test(id);
     const add=(group,value,name,id)=>groups[group].push({value,name,id});
     for(const e of entities){
