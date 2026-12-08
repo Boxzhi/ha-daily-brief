@@ -1,7 +1,7 @@
 /* Daily Brief scoped record editor, no global HA component patches. */
 const KINDS={anniversaries:"纪念日管理",birthdays:"生日管理",growth:"成长记录"};
-const SECTIONS={basic:"基础设置",weather:"天气设置",...KINDS,recipients:"通知接收人管理",profiles:"通知方案管理",preview:"消息预览",history:"通知记录"};
-const GROUPS=[["基础配置",["basic","weather"]],["个人记录",["anniversaries","birthdays","growth"]],["通知配置",["recipients","profiles","preview"]],["运行管理",["history"]]];
+const SECTIONS={basic:"基础设置",...KINDS,recipients:"通知接收人管理",profiles:"通知方案管理",preview:"消息预览",history:"通知记录"};
+const GROUPS=[["基础配置",["basic","recipients"]],["个人记录",["anniversaries","birthdays","growth"]],["通知配置",["profiles","preview"]],["运行管理",["history"]]];
 const MODULES={date:"日期及星期",weather:"天气信息",alerts:"天气异常提醒",advice:"生活建议",anniversaries:"纪念日",birthdays:"生日提醒",growth:"成长记录"};
 function firstWeekday(locale){
   const weekdays=["sunday","monday","tuesday","wednesday","thursday","friday","saturday"];
@@ -34,6 +34,8 @@ function solarMonth(y,m,today,future){
   return {month:m,leap:false,days,past_days:past,weekday};
 }
 const styles=`
+select{height:40px!important;min-height:40px!important;-webkit-appearance:none;appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 24 24'%3E%3Cpath d='m7 10 5 5 5-5' fill='none' stroke='%23999' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")!important;background-repeat:no-repeat!important;background-position:right 8px center!important;padding-right:32px!important}#collection-editor[open],#editor[open]{display:flex;flex-direction:column;overflow:hidden;max-height:75dvh}#collection-form,#edit-form{display:flex;flex-direction:column;min-height:0;overflow:hidden}#collection-form .dialog-scroll,#edit-form .fields{overflow:auto;min-height:0;overscroll-behavior:contain;padding:3px;flex:1}#collection-form .footer,#edit-form .footer{flex:none;margin-top:10px}#collection-editor h2,#editor h2{flex:none}#collection-form .fields{margin:8px 0}details#advanced-settings{border-top:1px solid var(--divider-color);padding-top:12px}details summary{cursor:pointer;padding:8px 0}details .advanced-fields{padding-top:4px}
+
 :host{display:block;height:100%;color:var(--primary-text-color);font-family:var(--paper-font-body1_-_font-family,inherit);font-size:14px}
 *{box-sizing:border-box}
 main{height:100%;overflow:auto;background:var(--primary-background-color);padding:16px}
@@ -63,7 +65,7 @@ class DailyBriefRecords extends HTMLElement{
   connectedCallback(){this.render();if(this._hass&&!this.snapshot&&!this.loading)this.load()}
   get root(){return this.shadowRoot}
   ws(type,extra={}){return this._hass.callWS({type:"daily_brief/"+type,...extra})}
-  async load(){this.loading=true;this.error="";this.render();try{this.snapshot=await this.ws("records/get");this.draft=clone(this.snapshot.records);this.settingDraft=clone(this.snapshot.settings||{});this.collections=clone(this.snapshot.collections||{});this.extraText=undefined;this.dirty.clear()}catch(e){this.error=e.message||"无法读取配置"}finally{this.loading=false;this.render()}}
+  async load(){this.loading=true;this.error="";this.render();try{this.snapshot=await this.ws("records/get");if(!this._hass.services){try{this.serviceDescriptions=await this._hass.callWS({type:"get_services"})}catch(e){this.serviceDescriptions={}}}this.draft=clone(this.snapshot.records);this.settingDraft=clone(this.snapshot.settings||{});this.collections=clone(this.snapshot.collections||{});this.extraText=undefined;this.dirty.clear()}catch(e){this.error=e.message||"无法读取配置"}finally{this.loading=false;this.render()}}
   list(){return this.draft?.[this.kind]||[]}
   render(){
     const ready=!!this.snapshot&&!this.loading,home=this.kind==="home";
@@ -82,43 +84,18 @@ class DailyBriefRecords extends HTMLElement{
   navigate(kind){if(this._busy)return;if(this.dirty.size&&kind!==this.kind){if(!confirm("尚有未保存的修改，确定放弃？"))return;this.applySnapshot(this.snapshot)}this.kind=kind;this.error="";this.previewStatus="";this.render();if(kind==="preview"){this.previewProfile=this.snapshot.default_profile_id;this.previewRecipient=this.previewTargets()[0]?.id||"";this.generatePreview()}if(kind==="history")this.refreshHistory()}
   homeMarkup(){return GROUPS.map(([title,keys])=>'<div class="group"><div class="group-title">'+title+'</div><div class="group-list">'+keys.map(k=>'<button class="entry" data-tab="'+k+'">'+icon(k)+'<span>'+SECTIONS[k]+'</span>'+(this.dirty.has(k)?'<small>未保存</small>':'')+icon("next")+'</button>').join("")+'</div></div>').join("")}
   settingsMarkup(){
-    const k=this.kind,r=this.settingDraft[k];if(!r)return '<button id="retry">重新加载</button>';
-    const chk=(key,label,checked)=>'<label class="switch-line"><span>'+label+'</span><input class="toggle" type="checkbox" data-setting="'+key+'" '+(checked?'checked':'')+'></label>';
-    const input=(key,label,type="text")=>'<label class="field">'+label+'<input data-setting="'+key+'" type="'+type+'" '+(type==="number"?'step="any"':'')+' value="'+esc(type==="time"?String(r[key]||"").slice(0,5):r[key])+'"></label>';
-    const select=(key,label,opts)=>'<label class="field">'+label+'<select data-setting="'+key+'">'+Object.entries(opts).map(([v,n])=>'<option value="'+esc(v)+'" '+(r[key]===v?'selected':'')+'>'+esc(n)+'</option>').join("")+'</select></label>';
-    const multi=(key,opts)=>Object.entries(opts).map(([v,label])=>'<label class="switch-line"><span>'+esc(label)+'</span><input class="toggle" type="checkbox" data-multi="'+key+'" data-value="'+esc(v)+'" '+((r[key]||[]).includes(v)?'checked':'')+'></label>').join("");
-    let content="";
-    if(k==="basic")content=chk("global_auto","全局自动推送",r.global_auto)+select("default_profile_id","默认通知方案",Object.fromEntries([["","请选择"],...(this.collections.profiles||[]).map(p=>[p.id,p.name])]))+input("history_days","通知历史保留天数","number")+'<div class="group-title">新建方案默认设置</div>'+input("title","消息标题")+input("send_time","推送时间","time")+'<small class="muted">HA 系统时区：'+esc(this.snapshot.time_zone)+'</small><div class="group-title">推送日期</div><div class="week">'+["一","二","三","四","五","六","日"].map((x,i)=>'<label><input type="checkbox" data-multi="weekdays" data-value="'+i+'" '+(r.weekdays.includes(String(i))?'checked':'')+'><span>'+x+'</span></label>').join("")+'</div>'+chk("catchup","错过后补发",r.catchup)+(r.catchup?input("catchup_until","最晚补发时间","time"):"");
-    if(k==="weather")content=chk("use_home","默认使用 HA 家庭位置",r.use_home)+(r.use_home?"":input("latitude","纬度","number")+input("longitude","经度","number")+this.searchMarkup())+input("place","地区显示名称（可选）")+input("weather_cache_minutes","天气缓存有效期（分钟）","number")+input("location_max_minutes","动态定位有效期（分钟）","number");
-    if(k==="modules")content='<div class="list">'+r.module_order.map((v,i)=>'<div class="row" data-index="'+i+'"><button class="handle" aria-label="拖动排序，或按上下箭头">'+icon("drag")+'</button><div class="item">'+esc(MODULES[v])+'</div><input aria-label="'+esc(MODULES[v])+'" class="toggle" type="checkbox" data-multi="modules" data-value="'+v+'" '+(r.modules.includes(v)?'checked':'')+'></div>').join("")+'</div>';
-    if(k==="notification"){
-      content=select("channel","通知方式",{none:"未配置 / 禁用",entity:"通知实体",action:"通知动作",script:"自定义脚本"});
-      if(r.channel==="entity"){
-        const entities=Object.fromEntries(Object.entries(this._hass.states||{}).filter(([id])=>id.startsWith("notify.")).map(([id,s])=>[id,(s.attributes?.friendly_name||id)+" · "+id]));
-        for(const id of r.notify_entities||[])if(!entities[id])entities[id]=id;
-        content+='<div class="group-title">通知实体</div>'+multi("notify_entities",entities)+chk("include_title","传递标题",r.include_title);
-      }else if(r.channel!=="none"){
-        const domain=r.channel==="script"?"script":"notify",actions=this.snapshot.notification_actions?.[domain]||[];
-        const opts={"":"请选择"};for(const a of actions)opts[a]=a;if(r.notification_action&&!opts[r.notification_action])opts[r.notification_action]=r.notification_action;
-        content+=select("notification_action","通知动作",opts)+input("message_field","消息参数名称")+input("title_field","标题参数名称（空白不传）");
-      }
-      if(r.channel!=="none")content+='<label class="field">附加参数（JSON 对象）<textarea id="extra" rows="4" spellcheck="false">'+esc(this.extraText??JSON.stringify(r.notification_data||{},null,2))+'</textarea></label>';
-    }
-    return (k==="modules"?'<div class="module-list">'+content+'</div>':'<div class="settings fields">'+content+'</div>')+this.footerMarkup();
+    const r=this.settingDraft.basic;
+    const opts=(this.collections.profiles||[]).map(p=>'<option value="'+esc(p.id)+'" '+(r.default_profile_id===p.id?'selected':'')+'>'+esc(p.name)+'</option>').join("");
+    return '<div class="settings fields"><label class="switch-line"><span>全局自动推送</span><input class="toggle" type="checkbox" data-setting="global_auto" '+(r.global_auto?'checked':'')+'></label><label class="field">默认通知方案<select data-setting="default_profile_id">'+(opts||'<option value="">暂无方案</option>')+'</select></label><label class="field">通知历史保留天数<input data-setting="history_days" type="number" min="1" max="365" step="1" value="'+esc(r.history_days)+'"></label></div>'+this.footerMarkup()
   }
   footerMarkup(){return '<div class="footer"><button id="discard" '+(!this.dirty.has(this.kind)?'hidden ':'')+(this._busy?'disabled':'')+'>放弃修改</button><button class="primary" id="save" '+(!this.dirty.has(this.kind)||this._busy?'disabled':'')+'>保存</button></div>'}
   bindSettings(){
-    const r=this.settingDraft[this.kind],dirty=()=>{this.dirty.add(this.kind);this.error="";for(const id of ["#save","#discard"]){const b=this.root.querySelector(id);if(b){b.disabled=false;b.hidden=false}}};
-    if(!r)return;
-    this.root.querySelectorAll("[data-setting]").forEach(el=>{const key=el.dataset.setting;el.addEventListener(el.type==="checkbox"||el.tagName==="SELECT"?"change":"input",()=>{if(this._busy)return;const old=r[key];r[key]=el.type==="checkbox"?el.checked:el.type==="number"?(el.value===""?null:Number(el.value)):el.value;if(key==="channel"&&old!==r[key]){const domain=r.channel==="script"?"script":"notify";if(!String(r.notification_action||"").startsWith(domain+"."))r.notification_action=""}dirty();if(["channel","catchup","use_home"].includes(key))this.render()})});
-    this.root.querySelectorAll("[data-multi]").forEach(el=>el.onchange=()=>{if(this._busy)return;const key=el.dataset.multi,v=el.dataset.value;const list=r[key]||[];r[key]=el.checked?[...list.filter(x=>x!==v),v]:list.filter(x=>x!==v);dirty()});
-    const extra=this.root.querySelector("#extra");if(extra)extra.oninput=()=>{this.extraText=extra.value;dirty()};
-    this.root.querySelector("#discard").onclick=()=>{this.settingDraft[this.kind]=clone(this.snapshot.settings[this.kind]);this.dirty.delete(this.kind);if(this.kind==="notification")this.extraText=undefined;this.error="";this.render()};
-    this.root.querySelector("#save").onclick=()=>this.saveSettings();
-    if(this.kind==="weather")this.bindSearch(this.root,r,()=>{dirty();this.render()});
+    const r=this.settingDraft.basic;
+    this.root.querySelectorAll("[data-setting]").forEach(el=>el.addEventListener(el.type==="number"?"input":"change",()=>{if(this._busy)return;r[el.dataset.setting]=el.type==="checkbox"?el.checked:el.type==="number"?(el.value===""?null:Number(el.value)):el.value;this.dirty.add("basic");this.root.querySelector("#save").disabled=false;this.root.querySelector("#discard").hidden=false}));
+    this.root.querySelector("#discard").onclick=()=>{this.applySnapshot(this.snapshot);this.error="";this.render()};
+    this.root.querySelector("#save").onclick=()=>this.saveSettings()
   }
-  async saveSettings(){if(this._busy)return;const section=this.kind,data=clone(this.settingDraft[section]);if(section==="notification"&&data.channel!=="none"){try{if(this.extraText!==undefined)data.notification_data=JSON.parse(this.extraText);if(!data.notification_data||Array.isArray(data.notification_data)||typeof data.notification_data!=="object")throw Error()}catch(e){this.error="附加参数必须是有效 JSON 对象";this.render();return}}
-    this._busy=true;this.render();try{const s=await this.ws("settings/save",{section,revision:this.snapshot.settings_revisions[section],settings:data});this.applySnapshot(s);this.error=""}catch(e){this.error=e.message||"保存失败"}finally{this._busy=false;this.render()}}
+  async saveSettings(){if(this._busy)return;this._busy=true;this.render();try{const s=await this.ws("settings/save",{section:"basic",revision:this.snapshot.settings_revisions.basic,settings:this.settingDraft.basic});this.applySnapshot(s);this.error=""}catch(e){this.error=e.message||"保存失败"}finally{this._busy=false;this.render()}}
   applySnapshot(s){this.snapshot=s;this.draft=clone(s.records);this.settingDraft=clone(s.settings);this.collections=clone(s.collections||{});this.dirty.clear()}
   recipients(){return this.collections?.recipients||[]}
   profiles(){return this.collections?.profiles||[]}
@@ -147,9 +124,9 @@ class DailyBriefRecords extends HTMLElement{
   }
   openCollectionEditor(index,copy){
     const k=this.kind;
-    const defaults=k==="recipients"?{name:"",enabled:true,location_mode:"default",fallback_mode:"default",location_entity:"",latitude:null,longitude:null,place:"",channel:"script",notification_action:"",notify_entities:[],include_title:true,message_field:"message",title_field:"title",notification_data:{},target_field:"",target_value:"",event_key_field:"",ttl_field:"",dedicated:false}:{...clone(this.snapshot.settings.basic),name:"",enabled:true,auto:true,recipient_ids:[],modules:Object.keys(MODULES),module_order:Object.keys(MODULES),weather_fields:Object.keys(WEATHER).filter(x=>x!=="sun")};
+    const defaults=k==="recipients"?{name:"",enabled:true,location_mode:"home",fallback_mode:"home",fallback_place:"",location_entity:"",latitude:null,longitude:null,place:"",channel:"script",notification_action:"",notify_entities:[],include_title:true,message_field:"message",title_field:"title",notification_data:{},target_field:"",target_value:"",event_key_field:"",ttl_field:"",dedicated:false}:{...clone(this.snapshot.profile_defaults||{title:"每日早报",send_time:"07:27:00",weekdays:["0","1","2","3","4","5","6"],catchup:true,catchup_until:"10:00:00"}),name:"",enabled:true,auto:true,recipient_ids:[],modules:Object.keys(MODULES),module_order:Object.keys(MODULES),weather_fields:Object.keys(WEATHER).filter(x=>x!=="sun")};
     this.collectionIndex=index;this.collectionEdit=copy||(index>=0?clone(this.collections[k][index]):defaults);
-    this.collectionExtra=JSON.stringify(this.collectionEdit.notification_data||{},null,2);
+    this.collectionExtra=JSON.stringify(this.collectionEdit.notification_data||{},null,2);this.collectionAdvanced=false;this.manualTarget=false;
     this.root.querySelector("#dialogs").innerHTML='<dialog id="collection-editor"></dialog>';
     this.renderCollectionEditor();this.root.querySelector("#collection-editor").showModal();
   }
@@ -158,50 +135,142 @@ class DailyBriefRecords extends HTMLElement{
     const b=root.querySelector("#place-search");if(!b)return;
     b.onclick=async()=>{const q=root.querySelector("#place-query").value.trim(),result=root.querySelector("#place-results");if(!q)return;b.disabled=true;
       try{const rows=await this.ws("weather/search",{query:q});result.innerHTML=rows.map((x,i)=>'<button type="button" data-place="'+i+'" class="entry">'+esc([x.name,x.admin1,x.country].filter(Boolean).join(" · "))+'</button>').join("")||'<p class="muted">未找到地点</p>';
-        result.querySelectorAll("[data-place]").forEach(el=>el.onclick=()=>{const x=rows[Number(el.dataset.place)];r.latitude=x.latitude;r.longitude=x.longitude;r.place=x.name;changed()})
+        result.querySelectorAll("[data-place]").forEach(el=>el.onclick=()=>{const x=rows[Number(el.dataset.place)];r.latitude=x.latitude;r.longitude=x.longitude;if(r.location_mode==="entity")r.fallback_place=x.name;else r.place=x.name;changed()})
       }catch(e){result.textContent=e.message||"搜索失败"}finally{b.disabled=false}
     }
   }
+  actionFields(action){
+    const [domain,service]=String(action||"").split(".");
+    const desc=(this._hass.services||{})[domain]?.[service]||this.serviceDescriptions?.[domain]?.[service];
+    const fields=desc?.fields||{};
+    const flattened={};
+    for(const [k,v] of Object.entries(fields)){if(v?.fields)Object.assign(flattened,v.fields);else flattened[k]=v}
+    return flattened
+  }
+  routeValue(r){return r.channel==="entity"?(r.legacy?"legacy-entity":r.notify_entities?.[0]?"entity:"+r.notify_entities[0]:""):r.notification_action?r.channel+":"+r.notification_action:""}
+  routeOptions(r){
+    const opts={"":"请选择"};
+    for(const [id,s] of Object.entries(this._hass.states||{}))if(id.startsWith("notify."))opts["entity:"+id]=(s.attributes?.friendly_name||id)+" · "+id;
+    for(const [domain,channel] of [["script","script"],["notify","action"]])for(const id of this.snapshot.notification_actions?.[domain]||[]){
+      const s=this._hass.states?.[id];opts[channel+":"+id]=(s?.attributes?.friendly_name?s.attributes.friendly_name+" · ":"")+id
+    }
+    const current=this.routeValue(r);if(current&&!opts[current])opts[current]=r.legacy&&r.channel==="entity"?"原通知实体":r.notification_action||r.notify_entities?.[0]||"原通知目标";
+    return opts
+  }
+  targetOptions(r){
+    const fields=this.actionFields(r.notification_action),field=fields[r.target_field],opts={};
+    const values=field?.selector?.select?.options;
+    if(Array.isArray(values))for(const item of values){const v=typeof item==="string"?item:item?.value;if(typeof v==="string"&&v.trim())opts[v]=typeof item==="string"?item:item.label||v}
+    // Optional discovery of existing HA WeChat target selectors; no integration dependency.
+    if(["recipient","target"].includes(r.target_field)&&/wechat|微信/i.test([r.notification_action,field?.name,field?.description].join(" "))){
+      for(const [id,s] of Object.entries(this._hass.states||{})){
+        if(!/^select\.wechat_active_target(_\d+)?$/.test(id))continue;
+        const label=(s.attributes?.friendly_name||id).replace(/ Active Target$/,"");
+        const targets=(s.attributes?.options||[]).filter(v=>typeof v==="string"&&v.endsWith("@im.wechat"));
+        for(const v of targets)opts[v]=targets.length===1?label:label+" · "+v;
+      }
+    }
+    return opts
+  }
+  configureRoute(r,route){
+    const i=route.indexOf(":"),channel=i<0?"none":route.slice(0,i),action=i<0?"":route.slice(i+1);
+    Object.assign(r,{channel,notification_action:channel==="entity"?"":action,notify_entities:channel==="entity"?[action]:[],include_title:true,message_field:"message",title_field:"title",target_field:"",target_value:"",event_key_field:"",ttl_field:"",dedicated:false,notification_data:{}});
+    this.collectionExtra="{}";this.manualTarget=false;this.collectionAdvanced=false;
+    if(!["script","action"].includes(channel))return;
+    const f=this.actionFields(action),known=Object.keys(f).length>0;
+    const find=keys=>keys.find(k=>Object.hasOwn(f,k))||"";
+    r.message_field=find(["message","text","body","content"])||"message";
+    r.title_field=known?find(["title","subject"]):"title";
+    r.target_field=find(["recipient","target","recipient_id","user_id","chat_id"]);
+    r.event_key_field=find(["event_key","idempotency_key"]);
+    r.ttl_field=find(["ttl_seconds","ttl"]);
+    if(f.level&&(f.level.default==="normal"||(f.level.selector?.select?.options||[]).some(x=>x==="normal"||x?.value==="normal"))){r.notification_data.level="normal";this.collectionExtra=JSON.stringify(r.notification_data,null,2)}
+    if(!known||!find(["message","text","body","content"]))this.collectionAdvanced=true;
+  }
   renderCollectionEditor(){
-    const r=this.collectionEdit,k=this.kind,d=this.root.querySelector("#collection-editor");
+    const r=this.collectionEdit,k=this.kind,d=this.root.querySelector("#collection-editor");const scroll=d.querySelector('.dialog-scroll')?.scrollTop||0;
     const input=(key,label,type="text")=>'<label class="field">'+label+'<input data-c="'+key+'" type="'+type+'" '+(type==="number"?'step="any"':'')+' value="'+esc(type==="time"?String(r[key]||"").slice(0,5):r[key])+'"></label>';
     const check=(key,label)=>'<label class="switch-line"><span>'+label+'</span><input class="toggle" type="checkbox" data-c="'+key+'" '+(r[key]?'checked':'')+'></label>';
     const select=(key,label,opts)=>'<label class="field">'+label+'<select data-c="'+key+'">'+Object.entries(opts).map(([v,n])=>'<option value="'+esc(v)+'" '+(r[key]===v?'selected':'')+'>'+esc(n)+'</option>').join("")+'</select></label>';
     const multi=(key,opts)=>Object.entries(opts).map(([v,n])=>'<label class="switch-line"><span>'+esc(n)+'</span><input class="toggle" type="checkbox" data-cmulti="'+key+'" data-value="'+esc(v)+'" '+((r[key]||[]).includes(v)?'checked':'')+'></label>').join("");
     let body=input("name","名称")+check("enabled","启用");
     if(k==="recipients"){
-      body+='<div class="group-title">天气位置</div>'+select("location_mode","定位方式",{default:"全局默认位置",home:"HA 家庭位置",custom:"指定城市或地点",entity:"跟随 HA 位置实体"});
+      body+='<div class="group-title">天气位置</div>'+select("location_mode","定位方式",{home:"HA 家庭位置",custom:"指定城市或地点",entity:"跟随位置实体"});
       if(r.location_mode==="entity"){const opts={"":"请选择",...Object.fromEntries(Object.entries(this._hass.states||{}).filter(([id])=>id.startsWith("person.")||id.startsWith("device_tracker.")).map(([id,s])=>[id,(s.attributes?.friendly_name||id)+" · "+id]))};if(r.location_entity&&!opts[r.location_entity])opts[r.location_entity]=r.location_entity;
-        body+=select("location_entity","位置实体",opts)+select("fallback_mode","定位失效后的备用位置",{default:"全局默认位置",home:"HA 家庭位置",custom:"指定地点",none:"不展示天气"})}
-      if(r.location_mode==="custom"||r.location_mode==="entity"&&r.fallback_mode==="custom")body+=this.searchMarkup()+input("latitude","纬度","number")+input("longitude","经度","number");
-      body+=input("place","地区显示名称（可选）")+'<div class="group-title">通知渠道</div>'+(r.legacy?'<p class="notice">原通知目标可能群发。请新增独立接收人，再停用原目标。</p>':'')+select("channel","通知方式",{none:"未配置",entity:"通知实体",action:"通知动作",script:"自定义脚本"});
-      if(r.channel==="entity"){
-        const opts={"":"请选择",...Object.fromEntries(Object.entries(this._hass.states||{}).filter(([id])=>id.startsWith("notify.")).map(([id,s])=>[id,s.attributes?.friendly_name||id]))};
-        if(r.legacy)body+=multi("notify_entities",opts);
-        else{r.single_entity=r.notify_entities?.[0]||"";body+=select("single_entity","通知实体",opts)}
-        body+=check("include_title","传递标题")
-      }else if(r.channel!=="none"){
-        const opts={"":"请选择"};for(const a of this.snapshot.notification_actions?.[r.channel==="script"?"script":"notify"]||[])opts[a]=a;
-        if(r.notification_action&&!opts[r.notification_action])opts[r.notification_action]=r.notification_action;
-        body+=select("notification_action","通知动作",opts)+input("message_field","消息参数名称")+input("title_field","标题参数名称（空白不传）");
-        if(!r.legacy)body+=input("target_field","定向参数名称")+input("target_value","接收目标")+check("dedicated","确认该动作仅发送给此人（不需要定向参数）");
-        body+=input("event_key_field","幂等键参数（可选）")+input("ttl_field","有效期参数（可选）");
+        body+=select("location_entity","位置实体",opts)+select("fallback_mode","备用位置",{home:"HA 家庭位置",custom:"指定地点",none:"不展示天气"})}
+      const custom=r.location_mode==="custom"||r.location_mode==="entity"&&r.fallback_mode==="custom";
+      if(custom){
+        const place=r.location_mode==="entity"?r.fallback_place:r.place;
+        body+=this.searchMarkup()+(Number.isFinite(r.latitude)&&Number.isFinite(r.longitude)?'<div class="muted">已选地点：'+esc(place||"指定坐标")+' · '+esc(r.latitude)+', '+esc(r.longitude)+'</div>':"");
       }
-      if(r.channel!=="none")body+='<label class="field">附加参数（JSON 对象）<textarea id="collection-extra" rows="4" spellcheck="false">'+esc(this.collectionExtra)+'</textarea></label>';
+      body+=input("place","地区显示名称（可选）");
+      if(r.location_mode==="entity"&&r.fallback_mode==="custom")body+=input("fallback_place","备用地点显示名称（可选）");
+      body+='<div class="group-title">通知渠道</div>';
+      let advanced=custom?input("latitude","纬度","number")+input("longitude","经度","number"):"";
+      if(r.legacy){
+        body+='<p class="notice">原通知目标可能群发。请新增独立接收人，再停用原目标。</p><div class="muted">'+esc(r.notification_action||(r.notify_entities||[]).join("、"))+'</div>';
+      }else{
+        const route=this.routeValue(r);
+        body+='<label class="field">通知动作<select id="delivery-route">'+Object.entries(this.routeOptions(r)).map(([v,n])=>'<option value="'+esc(v)+'" '+(route===v?'selected':'')+'>'+esc(n)+'</option>').join("")+'</select></label>';
+      }
+      if(r.channel==="entity"){
+        advanced+=check("include_title","传递标题");
+      }else if(r.notification_action){
+        const fields=this.actionFields(r.notification_action),known=Object.keys(fields).length>0;
+        if(!r.legacy){
+          const choices=this.targetOptions(r),keys=Object.keys(choices),manual=this.manualTarget||!!r.target_value&&!keys.includes(r.target_value);
+          if(r.target_field){
+            if(keys.length){
+              body+='<label class="field">接收目标<select id="target-choice"><option value="">请选择</option>'+Object.entries(choices).map(([v,n])=>'<option value="'+esc(v)+'" '+(!manual&&r.target_value===v?'selected':'')+'>'+esc(n)+'</option>').join("")+'<option value="__manual__" '+(manual?'selected':'')+'>手动输入</option></select></label>';
+              if(manual)body+=input("target_value","接收目标 ID");
+            }else body+=input("target_value","接收目标");
+          }else{
+            body+=input("target_field","定向参数名称（如 recipient）");
+            body+=check("dedicated","该动作仅发送给此人");
+          }
+        }
+        advanced+=input("message_field","消息参数名称")+input("title_field","标题参数名称（空白不传）");
+        if(!r.legacy&&r.target_field)advanced+=input("target_field","定向参数名称");
+        advanced+=input("event_key_field","幂等键参数（可选）")+input("ttl_field","有效期参数（可选）");
+        if(!known&&!r.legacy)body+='<small class="muted">未识别到动作字段，请核对高级设置。</small>';
+      }
+      if(r.channel!=="none"&&(r.notification_action||r.channel==="entity"))advanced+='<label class="field">附加参数（JSON 对象）<textarea id="collection-extra" rows="3" spellcheck="false">'+esc(this.collectionExtra)+'</textarea></label>';
+      if(advanced)body+='<details id="advanced-settings" '+(this.collectionAdvanced?'open':'')+'><summary>高级设置</summary><div class="fields advanced-fields">'+advanced+'</div></details>';
     }else{
       body+=input("title","消息标题")+check("auto","自动推送")+input("send_time","推送时间","time")+'<div class="week">'+["一","二","三","四","五","六","日"].map((x,i)=>'<label><input type="checkbox" data-cmulti="weekdays" data-value="'+i+'" '+(r.weekdays.includes(String(i))?'checked':'')+'><span>'+x+'</span></label>').join("")+'</div>'+check("catchup","错过后补发")+(r.catchup?input("catchup_until","最晚补发时间","time"):"")+'<div class="group-title">通知接收人</div>'+multi("recipient_ids",Object.fromEntries(this.recipients().map(x=>[x.id,x.name+(x.enabled?"":"（已停用）")])))+'<div class="group-title">消息模块（拖动排序）</div><div class="list module-order">'+r.module_order.map((v,i)=>'<div class="row" data-index="'+i+'"><button type="button" class="handle" aria-label="拖动排序，或按上下箭头">'+icon("drag")+'</button><div class="item">'+esc(MODULES[v])+'</div><input class="toggle" aria-label="'+esc(MODULES[v])+'" type="checkbox" data-cmulti="modules" data-value="'+v+'" '+(r.modules.includes(v)?'checked':'')+'></div>').join("")+'</div><div class="group-title">天气信息</div>'+multi("weather_fields",Object.fromEntries(Object.entries(WEATHER).filter(([v])=>["current","today","feels_like","humidity","wind","sun"].includes(v))))+'<div class="group-title">异常提醒</div>'+multi("weather_fields",Object.fromEntries(Object.entries(WEATHER).filter(([v])=>["rain","cooling","air","uv","visibility"].includes(v))))
     }
-    d.innerHTML='<h2>'+(this.collectionIndex<0?"添加":"编辑")+(k==="recipients"?"接收人":"通知方案")+'</h2><form id="collection-form"><div class="fields">'+body+'</div><div class="error" id="collection-error" role="alert"></div><div class="footer"><button type="button" id="collection-cancel">取消</button><button type="submit" class="primary">保存</button></div></form>';
-    d.querySelectorAll("[data-c]").forEach(el=>{const key=el.dataset.c;el.addEventListener(el.type==="checkbox"||el.tagName==="SELECT"?"change":"input",()=>{r[key]=el.type==="checkbox"?el.checked:el.type==="number"?(el.value===""?null:Number(el.value)):el.value;if(key==="single_entity")r.notify_entities=r[key]?[r[key]]:[];if(["channel","location_mode","fallback_mode","catchup"].includes(key)){if(key==="channel")r.notification_action="";this.renderCollectionEditor()}})});
+    d.innerHTML='<h2>'+(this.collectionIndex<0?"添加":"编辑")+(k==="recipients"?"接收人":"通知方案")+'</h2><form id="collection-form"><div class="dialog-scroll"><div class="fields">'+body+'</div></div><div class="error" id="collection-error" role="alert"></div><div class="footer"><button type="button" id="collection-cancel">取消</button><button type="submit" class="primary">保存</button></div></form>';
+    d.querySelector(".dialog-scroll").scrollTop=scroll;
+    const route=d.querySelector("#delivery-route");if(route)route.onchange=()=>{this.configureRoute(r,route.value);this.renderCollectionEditor()};
+    const target=d.querySelector("#target-choice");if(target)target.onchange=()=>{this.manualTarget=target.value==="__manual__";r.target_value=this.manualTarget?"":target.value;this.renderCollectionEditor()};
+    const details=d.querySelector("#advanced-settings");if(details)details.ontoggle=()=>{this.collectionAdvanced=details.open};
+    d.querySelectorAll("[data-c]").forEach(el=>{const key=el.dataset.c;el.addEventListener(el.type==="checkbox"||el.tagName==="SELECT"?"change":"input",()=>{r[key]=el.type==="checkbox"?el.checked:el.type==="number"?(el.value===""?null:Number(el.value)):el.value;
+      if(["location_mode","fallback_mode","catchup"].includes(key))this.renderCollectionEditor();
+    });if(key==="target_field")el.onchange=()=>{if(r.target_field)r.dedicated=false;this.manualTarget=false;this.renderCollectionEditor()}});
     d.querySelectorAll("[data-cmulti]").forEach(el=>el.onchange=()=>{const key=el.dataset.cmulti,v=el.dataset.value,list=r[key]||[];r[key]=el.checked?[...list.filter(x=>x!==v),v]:list.filter(x=>x!==v)});
     const extra=d.querySelector("#collection-extra");if(extra)extra.oninput=()=>{this.collectionExtra=extra.value};
     this.bindSearch(d,r,()=>this.renderCollectionEditor());
-    d.querySelectorAll(".module-order .row").forEach(row=>this.bindDrag(row,Number(row.dataset.index),d,(a,b)=>{if(a===b||b<0||b>=r.module_order.length)return;const [v]=r.module_order.splice(a,1);r.module_order.splice(b,0,v);this.renderCollectionEditor()}));
+    d.querySelectorAll(".module-order .row").forEach(row=>this.bindDrag(row,Number(row.dataset.index),d.querySelector(".dialog-scroll"),(a,b)=>{if(a===b||b<0||b>=r.module_order.length)return;const [v]=r.module_order.splice(a,1);r.module_order.splice(b,0,v);this.renderCollectionEditor()}));
     d.querySelector("#collection-cancel").onclick=()=>d.close();
-    d.querySelector("#collection-form").onsubmit=e=>{e.preventDefault();try{if(!r.name.trim())throw Error("请输入名称");if(k==="recipients"){r.notification_data=JSON.parse(this.collectionExtra||"{}");if(!r.notification_data||Array.isArray(r.notification_data)||typeof r.notification_data!=="object")throw Error("附加参数必须为 JSON 对象");if(r.target_field&&!r.target_value.trim())throw Error("接收目标不能为空");if(r.single_entity!==undefined)delete r.single_entity}
-      if(this.collectionIndex<0)this.collections[k].push(clone(r));else this.collections[k][this.collectionIndex]=clone(r);d.close();this.mark()
-    }catch(ex){d.querySelector("#collection-error").textContent=ex.message||"配置无效"}}
+    d.querySelector("#collection-form").onsubmit=async e=>{
+      e.preventDefault();const submit=d.querySelector('button[type="submit"]');if(submit.disabled)return;submit.disabled=true;
+      try{
+        if(!r.name.trim())throw Error("请输入名称");
+        if(k==="recipients"){
+          r.notification_data=JSON.parse(this.collectionExtra||"{}");
+          if(!r.notification_data||Array.isArray(r.notification_data)||typeof r.notification_data!=="object")throw Error("附加参数必须为 JSON 对象");
+          if(r.target_field&&!String(r.target_value||"").trim())throw Error("接收目标不能为空");
+          if(!r.legacy&&r.notification_action&&!r.target_field&&!r.dedicated)throw Error("请配置定向参数或确认该动作仅发送给此人");
+        }
+        const items=clone(this.collections[k]);
+        if(this.collectionIndex<0)items.push(clone(r));else items[this.collectionIndex]=clone(r);
+        await this.ws("collections/validate",{kind:k,revision:this.snapshot.config_revision,items});
+        if(!d.open||!d.isConnected)return;
+        this.collections[k]=items;d.close();this.mark()
+      }catch(ex){if(d.isConnected)d.querySelector("#collection-error").textContent=ex.message||"配置无效"}finally{submit.disabled=false}
+    }
   }
+
   previewTargets(){const p=this.profiles().find(x=>x.id===this.previewProfile);return this.recipients().filter(r=>r.enabled&&p?.recipient_ids.includes(r.id))}
   previewMarkup(){
     const opts=(list,current)=>list.map(x=>'<option value="'+esc(x.id)+'" '+(x.id===current?'selected':'')+'>'+esc(x.name)+'</option>').join("");
