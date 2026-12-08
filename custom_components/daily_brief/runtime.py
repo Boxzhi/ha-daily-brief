@@ -10,7 +10,7 @@ from homeassistant.util import dt as dt_util
 from .const import DOMAIN, settings
 from .formatter import render
 from .weather import fetch_weather
-from .profiles import migrate, profile_for, targets_for, recipient_config, LEGACY, DEFAULT_PROFILE
+from .profiles import migrate, profile_for, targets_for, recipient_config, LEGACY, DEFAULT_PROFILE, WEATHER_CACHE_MINUTES, LOCATION_MAX_MINUTES
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -63,22 +63,23 @@ class BriefRuntime:
         async_dispatcher_send(self.hass,self.signal)
 
     def location(self,cfg,recipient):
-        mode=recipient.get("location_mode","default")
-        def fixed(kind):
+        mode=recipient.get("location_mode","home")
+        def fixed(kind, fallback=False):
+            place=recipient.get("fallback_place",recipient.get("place","")) if fallback else recipient.get("place","")
             if kind=="none": return None
             if kind=="home":
-                return dict(use_home=True,place=recipient.get("place",""))
+                return dict(use_home=True,place=place)
             if kind=="custom":
-                return dict(use_home=False,latitude=recipient["latitude"],longitude=recipient["longitude"],place=recipient.get("place",""))
-            return dict(use_home=cfg["use_home"],latitude=cfg.get("latitude"),longitude=cfg.get("longitude"),place=recipient.get("place") or cfg.get("place",""))
+                return dict(use_home=False,latitude=recipient["latitude"],longitude=recipient["longitude"],place=place)
+            return dict(use_home=True,place=place)
         if mode!="entity": return fixed(mode)
         state=self.hass.states.get(recipient.get("location_entity",""))
         if state and state.state not in ("unknown","unavailable"):
             lat,lon=state.attributes.get("latitude"),state.attributes.get("longitude")
             stamp=getattr(state,"last_reported",state.last_updated)
-            if isinstance(lat,(int,float)) and isinstance(lon,(int,float)) and -90<=lat<=90 and -180<=lon<=180 and dt_util.now()-stamp<=timedelta(minutes=cfg.get("location_max_minutes",120)):
+            if isinstance(lat,(int,float)) and isinstance(lon,(int,float)) and -90<=lat<=90 and -180<=lon<=180 and dt_util.now()-stamp<=timedelta(minutes=LOCATION_MAX_MINUTES):
                 return dict(use_home=False,latitude=lat,longitude=lon,place=recipient.get("place") or state.attributes.get("friendly_name","当地"))
-        return fixed(recipient.get("fallback_mode","default"))
+        return fixed(recipient.get("fallback_mode","home"),fallback=True)
 
     async def weather(self,cfg,profile,recipient,today):
         if not set(profile["modules"]) & {"weather","alerts","advice"}: return None
@@ -91,7 +92,7 @@ class BriefRuntime:
         key=(lat,lon,today.isoformat(),need_air)
         now=dt_util.now()
         cached=self.weather_cache.get(key)
-        if cached and (now-cached[0]).total_seconds()<cfg.get("weather_cache_minutes",15)*60:
+        if cached and (now-cached[0]).total_seconds()<WEATHER_CACHE_MINUTES*60:
             data=cached[1]
         else:
             try:
@@ -124,7 +125,7 @@ class BriefRuntime:
             if recipient_id: raise HomeAssistantError("Recipient is not enabled in profile")
             # An unconfigured installation can preview date/weather only; never expose private records.
             if not cfg["recipients"]:
-                return await self.generate_one(cfg,profile,dict(id="",location_mode="default",enabled=True))
+                return await self.generate_one(cfg,profile,dict(id="",location_mode="home",enabled=True))
             raise HomeAssistantError("No enabled recipients")
         messages=[await self.generate_one(cfg,profile,r) for r in recipients]
         return messages[0] if len(messages)==1 else {"messages":messages}

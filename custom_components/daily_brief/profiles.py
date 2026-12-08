@@ -5,13 +5,35 @@ from .const import MODULES, WEATHER_FIELDS
 from .settings_config import section_view, normalize_section, flag, text, members, coordinate
 
 KINDS = ("anniversaries", "birthdays", "growth")
+WEATHER_CACHE_MINUTES = 15
+LOCATION_MAX_MINUTES = 120
 LEGACY = "legacy-recipient"
 DEFAULT_PROFILE = "default-profile"
+
+def migrate_locations(cfg):
+    """Materialize inherited locations before removing global location configuration."""
+    result = deepcopy(cfg)
+    for r in result.get("recipients", []):
+        mode = "home" if cfg.get("use_home", True) else "custom"
+        if r.get("location_mode", "default") == "default":
+            r["location_mode"] = mode
+            r["place"] = r.get("place") or cfg.get("place", "")
+            if mode == "custom":
+                r["latitude"], r["longitude"] = cfg.get("latitude"), cfg.get("longitude")
+        if r.get("fallback_mode", "default") == "default":
+            r["fallback_mode"] = mode
+            if r.get("location_mode") == "entity":
+                r["fallback_place"] = r.get("place") or cfg.get("place", "")
+                if mode == "custom":
+                    r["latitude"], r["longitude"] = cfg.get("latitude"), cfg.get("longitude")
+    result["weather_cache_minutes"] = WEATHER_CACHE_MINUTES
+    result["location_max_minutes"] = LOCATION_MAX_MINUTES
+    return result
 
 def migrate(cfg):
     """Preserve the original route as one explicitly labeled legacy target."""
     if "recipients" in cfg and "profiles" in cfg:
-        return deepcopy(cfg)
+        return migrate_locations(cfg)
     result = deepcopy(cfg)
     notice = section_view("notification", cfg)
     recipients = []
@@ -31,7 +53,7 @@ def migrate(cfg):
     for kind in KINDS:
         result[kind] = [dict(r, audience="selected" if recipients else "none",
             recipient_ids=[x["id"] for x in recipients]) for r in cfg[kind]]
-    return result
+    return migrate_locations(result)
 
 def allowed_record(record, recipient_id):
     mode = record.get("audience", "none")
@@ -80,8 +102,8 @@ def normalize_recipient(value, existing, has_service):
     old = existing.get(ident, {})
     name = _name(value)
     mode = value.get("location_mode")
-    fallback = value.get("fallback_mode","default")
-    if mode not in ("default","home","custom","entity") or fallback not in ("default","home","custom","none"):
+    fallback = value.get("fallback_mode","home")
+    if mode not in ("home","custom","entity") or fallback not in ("home","custom","none"):
         raise ValueError("位置模式无效")
     lat, lon = coordinate(value,"latitude",90), coordinate(value,"longitude",180)
     if (mode=="custom" or mode=="entity" and fallback=="custom") and (lat is None or lon is None):
@@ -120,6 +142,7 @@ def normalize_recipient(value, existing, has_service):
     return dict(id=ident,name=name,enabled=flag(value,"enabled"),legacy=legacy,
         location_mode=mode,fallback_mode=fallback,latitude=lat,longitude=lon,
         location_entity=entity,place=text({"place":value.get("place","")},"place"),
+        fallback_place=text({"fallback_place":value.get("fallback_place",value.get("place",""))},"fallback_place"),
         target_field=target_field,target_value=target_value,event_key_field=key_field,
         ttl_field=ttl_field,dedicated=dedicated,**notification)
 

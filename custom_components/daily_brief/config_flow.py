@@ -67,7 +67,7 @@ def module_selector():
     })
 
 class DailyBriefConfigFlow(config_entries.ConfigFlow,domain=DOMAIN):
-    VERSION=2
+    VERSION=3
     async def async_step_user(self,user_input=None):
         await self.async_set_unique_id(DOMAIN)
         self._abort_if_unique_id_configured()

@@ -8,13 +8,13 @@ from homeassistant.components.http import StaticPathConfig
 from homeassistant.core import callback
 from homeassistant.util import dt as dt_util
 from .calendar_ui import lunar_months
-from .const import DOMAIN, settings
+from .const import DOMAIN, settings, DEFAULTS
 from .profiles import migrate, normalize_audience, normalize_collection, collection_changes
-from .settings_config import SECTIONS, normalize_section, section_view, flag, coordinate, text
+from .settings_config import section_view, flag
 from .record_config import RecordValidationError, normalize_record, normalize_records, record_view
 
 PANEL_PATH = "daily-brief-config"
-ASSET = "/daily_brief_assets/records-v020.js"
+ASSET = "/daily_brief_assets/records-v021.js"
 KINDS = ("anniversaries", "birthdays", "growth")
 
 def revision(records):
@@ -33,23 +33,20 @@ def panel_record(kind, record):
 
 def global_view(cfg):
     return {"global_auto":cfg["global_auto"],"history_days":cfg["history_days"],
-            "default_profile_id":cfg["default_profile_id"],**section_view("basic",cfg)}
-
-def weather_view(cfg):
-    return {**section_view("weather",cfg),"weather_cache_minutes":cfg["weather_cache_minutes"],
-            "location_max_minutes":cfg["location_max_minutes"]}
+            "default_profile_id":cfg["default_profile_id"]}
 
 def config_revision(cfg):
     return revision(cfg)
 
 def send_snapshot(hass, connection, msg, entry):
     cfg = current(entry)
-    views={"basic":global_view(cfg),"weather":weather_view(cfg)}
+    views={"basic":global_view(cfg)}
     runtime=hass.data.get(DOMAIN,{}).get(entry.entry_id)
 
     connection.send_result(msg["id"], {
         "today": dt_util.now().date().isoformat(),
         "settings": views,
+        "profile_defaults":{**section_view("basic",DEFAULTS),**section_view("modules",DEFAULTS),"weather_fields":DEFAULTS["weather_fields"]},
         "settings_revisions": {section: revision(value) for section,value in views.items()},
         "collections": {kind:cfg[kind] for kind in ("recipients","profiles")},
         "config_revision":config_revision(cfg),
@@ -135,7 +132,7 @@ async def get_lunar_months(hass, connection, msg):
     months = await hass.async_add_executor_job(lunar_months, msg["year"], dt_util.now().date())
     connection.send_result(msg["id"], months)
 
-@websocket_api.websocket_command({"type": "daily_brief/settings/save", vol.Required("section"): vol.In(("basic","weather")),
+@websocket_api.websocket_command({"type": "daily_brief/settings/save", vol.Required("section"): vol.In(("basic",)),
     vol.Required("revision"): str, vol.Required("settings"): dict})
 @websocket_api.require_admin
 @callback
@@ -146,30 +143,46 @@ def save_settings(hass, connection, msg):
         return
     section = msg["section"]
     cfg=current(entry)
-    view=global_view(cfg) if section=="basic" else weather_view(cfg)
+    view=global_view(cfg)
     if revision(view) != msg["revision"]:
         connection.send_error(msg["id"], "conflict", "配置已在其他页面修改，请重新加载")
         return
     try:
         data=msg["settings"]
-        values = normalize_section(section,{k:data[k] for k in SECTIONS[section]},hass.services.has_service)
-        def integer(key,low,high):
-            value=data[key]
-            if isinstance(value,bool) or not isinstance(value,int) or not low<=value<=high:
-                raise ValueError("数值超出范围")
-            return value
-        if section=="basic":
-            default=data["default_profile_id"]
-            if default not in {p["id"] for p in cfg["profiles"]} and (default or cfg["profiles"]):
-                raise ValueError("默认方案无效")
-            values.update(global_auto=flag(data,"global_auto"),history_days=integer("history_days",1,365),default_profile_id=default)
-        else:
-            values.update(weather_cache_minutes=integer("weather_cache_minutes",1,60),location_max_minutes=integer("location_max_minutes",5,1440))
+        if set(data)!=set(global_view(cfg)):
+            raise ValueError("配置字段无效")
+        days=data["history_days"]
+        if isinstance(days,bool) or not isinstance(days,int) or not 1<=days<=365:
+            raise ValueError("历史保留天数必须为1至365")
+        default=data["default_profile_id"]
+        if default not in {p["id"] for p in cfg["profiles"]} and (default or cfg["profiles"]):
+            raise ValueError("默认方案无效")
+        values=dict(global_auto=flag(data,"global_auto"),history_days=days,default_profile_id=default)
     except (ValueError, TypeError, KeyError, OverflowError) as exc:
         connection.send_error(msg["id"], "invalid_settings", str(exc) if isinstance(exc, ValueError) else "配置无效")
         return
     hass.config_entries.async_update_entry(entry, options={**cfg, **values})
     send_snapshot(hass, connection, msg, entry)
+
+@websocket_api.websocket_command({"type":"daily_brief/collections/validate",vol.Required("kind"):vol.In(("recipients","profiles")),
+    vol.Required("revision"):str,vol.Required("items"):[dict]})
+@websocket_api.require_admin
+@callback
+def validate_collection(hass,connection,msg):
+    entry=entry_for(hass)
+    if entry is None:
+        connection.send_error(msg["id"],"not_found","Daily Brief is not configured")
+        return
+    cfg=current(entry)
+    if config_revision(cfg)!=msg["revision"]:
+        connection.send_error(msg["id"],"conflict","配置已修改，请重新加载")
+        return
+    try:
+        normalize_collection(msg["kind"],msg["items"],cfg,hass.services.has_service)
+    except (ValueError,TypeError,KeyError,OverflowError) as exc:
+        connection.send_error(msg["id"],"invalid_settings",str(exc) if isinstance(exc,ValueError) else "配置无效")
+        return
+    connection.send_result(msg["id"],{"valid":True})
 
 @websocket_api.websocket_command({"type":"daily_brief/collections/save",vol.Required("kind"):vol.In(("recipients","profiles")),
     vol.Required("revision"):str,vol.Required("items"):[dict]})
@@ -247,7 +260,7 @@ async def setup_panel(hass):
     await hass.http.async_register_static_paths([
         StaticPathConfig(ASSET, str(Path(__file__).parent / "frontend" / "records.js"), False)
     ])
-    for handler in (get_records, validate_record, save_records, get_lunar_months, save_settings, save_collection, weather_search, preview, manual_send):
+    for handler in (get_records, validate_record, save_records, get_lunar_months, save_settings, validate_collection, save_collection, weather_search, preview, manual_send):
         websocket_api.async_register_command(hass, handler)
 
 @callback
