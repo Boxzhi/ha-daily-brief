@@ -14,10 +14,22 @@ test.beforeEach(async ({page})=>{
       modules:{module_order:order,modules:[...order]},
       notification:{channel:"none",notification_action:"",notify_entities:[],include_title:true,message_field:"message",title_field:"title",notification_data:{}}};
     const settings_revisions={basic:"1",weather:"1",modules:"1",notification:"1"};
-    const collections={recipients:[{id:"a",name:"示例甲",enabled:true,location_mode:"home",fallback_mode:"default",place:"",channel:"script",notification_action:"script.example",message_field:"message",title_field:"title",notification_data:{},target_field:"recipient",target_value:"target-a"},{id:"b",name:"示例乙",enabled:true,location_mode:"custom",fallback_mode:"default",latitude:28,longitude:116,place:"示例地点",channel:"script",notification_action:"script.example",message_field:"message",title_field:"title",notification_data:{},target_field:"recipient",target_value:"target-b"}],profiles:[{id:"p",name:"示例方案",enabled:true,recipient_ids:["a","b"],...settings.basic,...settings.modules,weather_fields:["current","today"]}]};
+    const collections={recipients:[{id:"a",name:"示例甲",enabled:true,location_mode:"home",fallback_mode:"home",place:"",channel:"script",notification_action:"script.example",message_field:"message",title_field:"title",notification_data:{},target_field:"recipient",target_value:"target-a"},{id:"b",name:"示例乙",enabled:true,location_mode:"custom",fallback_mode:"home",latitude:28,longitude:116,place:"示例地点",channel:"script",notification_action:"script.example",message_field:"message",title_field:"title",notification_data:{},target_field:"recipient",target_value:"target-b"}],profiles:[{id:"p",name:"示例方案",enabled:true,recipient_ids:["a","b"],...settings.basic,...settings.modules,weather_fields:["current","today"]}]};
     window.sent=0;window.calls=[];
-    document.querySelector("daily-brief-records").hass={callWS:async msg=>{
-      const snapshot=()=>({today:"2026-12-07",records:JSON.parse(JSON.stringify(records)),revisions:{...revisions},settings:JSON.parse(JSON.stringify(settings)),settings_revisions:{...settings_revisions},collections:JSON.parse(JSON.stringify(collections)),config_revision:"1",default_profile_id:"p",history:[],time_zone:"Asia/Shanghai",notification_actions:{script:["script.example"],notify:["notify.example"]}});
+    document.querySelector("daily-brief-records").hass={
+      states:{
+        "script.wechat_demo":{state:"off",attributes:{friendly_name:"示例微信通知"}},
+        "select.wechat_active_target":{state:"a@im.wechat",attributes:{friendly_name:"示例甲 Active Target",options:["a@im.wechat"]}},
+        "select.wechat_active_target_2":{state:"b@im.wechat",attributes:{friendly_name:"示例乙 Active Target",options:["b@im.wechat"]}},
+        "person.example":{state:"home",attributes:{friendly_name:"示例成员"}}
+      },
+      services:{script:{
+        example:{fields:{message:{},title:{},recipient:{},event_key:{},ttl_seconds:{}}},
+        wechat_demo:{fields:{message:{},title:{},recipient:{},event_key:{},ttl_seconds:{},level:{default:"normal"}}},
+        untyped:{}
+      },notify:{example:{fields:{message:{}}}}},
+      callWS:async msg=>{
+      const snapshot=()=>({today:"2026-12-07",records:JSON.parse(JSON.stringify(records)),revisions:{...revisions},settings:JSON.parse(JSON.stringify(settings)),settings_revisions:{...settings_revisions},collections:JSON.parse(JSON.stringify(collections)),config_revision:"1",default_profile_id:"p",history:[],time_zone:"Asia/Shanghai",profile_defaults:{auto:true,title:"每日早报",send_time:"07:27:00",weekdays:["0","1","2","3","4","5","6"],catchup:true,catchup_until:"10:00:00"},notification_actions:{script:["script.example","script.wechat_demo","script.untyped"],notify:["notify.example"]}});
       window.calls.push(msg);
       if(msg.type.endsWith("/get"))return snapshot();
       if(msg.type==="daily_brief/settings/save"){settings[msg.section]=msg.settings;settings_revisions[msg.section]="2";return snapshot()}
@@ -25,6 +37,10 @@ test.beforeEach(async ({page})=>{
       if(msg.type==="daily_brief/preview")return {title:"示例早报",message:"示例专属："+msg.recipient_id};
       if(msg.type==="daily_brief/weather/search")return [{name:"示例城市",latitude:28,longitude:116,country:"中国"}];
       if(msg.type==="daily_brief/send"){window.sent++;return {status:"dispatched"}}
+      if(msg.type==="daily_brief/collections/validate"){
+        if(msg.kind==="recipients"&&msg.items.some(r=>r.target_value==="bad-target"))throw Error("测试：接收目标无效");
+        return {valid:true}
+      }
       if(msg.type.endsWith("/validate"))return msg.record;
       if(msg.type.endsWith("/save")){records[msg.kind]=msg.records;revisions[msg.kind]="2";return snapshot()}
       if(msg.type.endsWith("/lunar"))return Array.from({length:13},(_,i)=>({month:i<2?i+1:i===2?2:i,leap:i===2,days:i===2?29:30,past_days:29,weekday:0}));
@@ -32,7 +48,7 @@ test.beforeEach(async ({page})=>{
     }};
   });
   await expect(page.getByRole("heading",{name:"Daily Brief"})).toBeVisible();
-  await expect(page.locator("[data-tab]")).toHaveCount(9);
+  await expect(page.locator("[data-tab]")).toHaveCount(8);
 });
 test("year jump and leap-day selection, batch save",async({page})=>{
   await page.locator('[data-tab="growth"]').click();
@@ -86,20 +102,83 @@ test("birthdays forbid future dates",async({page})=>{
   await expect(page.locator('[data-day="8"]')).toBeDisabled();
 });
 
-test("global and weather settings",async({page})=>{
+test("global settings contain only three fields; weather moved to recipient",async({page})=>{
+  await expect(page.locator('[data-tab="weather"]')).toHaveCount(0);
   await page.locator('[data-tab="basic"]').click();
+  await expect(page.locator("[data-setting]")).toHaveCount(3);
   await page.locator('[data-setting="global_auto"]').uncheck();
   await page.locator("#save").click();
   await expect(page.locator("#save")).toBeDisabled();
   await page.locator("#back").click();
-  await page.locator('[data-tab="weather"]').click();
-  await page.locator('[data-setting="use_home"]').uncheck();
+  await page.locator('[data-tab="recipients"]').click();
+  await page.locator(".edit").first().click();
+  await page.locator('[data-c="location_mode"]').selectOption("custom");
   await page.locator("#place-query").fill("示例");
   await page.locator("#place-search").click();
   await page.locator("[data-place]").click();
-  await expect(page.locator('[data-setting="latitude"]')).toHaveValue("28");
+  await expect(page.getByText("已选地点：示例城市 · 28, 116")).toBeVisible();
+  await expect(page.locator('[data-c="latitude"]')).not.toBeVisible();
+  await page.locator("#advanced-settings summary").click();
+  await expect(page.locator('[data-c="latitude"]')).toHaveValue("28");
+  await page.locator("#collection-form button[type=submit]").click();
   await page.locator("#save").click();
   await expect(page.locator("#save")).toBeDisabled();
+});
+test("automatic action fields and target selection, validation before outer save",async({page})=>{
+  await page.locator('[data-tab="recipients"]').click();
+  await page.locator("#add").click();
+  await expect(page.locator('[data-c="location_mode"]')).toHaveValue("home");
+  await page.locator('[data-c="name"]').fill("示例丙");
+  await page.locator("#delivery-route").selectOption("script:script.wechat_demo");
+  await expect(page.locator('[data-c="message_field"]')).not.toBeVisible();
+  await page.locator("#target-choice").selectOption("a@im.wechat");
+  await expect(page.locator("#target-choice")).toHaveValue("a@im.wechat");
+  await page.locator("#collection-form button[type=submit]").click();
+  await expect(page.locator("#collection-editor")).toHaveCount(0);
+  await page.locator("#save").click();
+  await expect(page.locator("#save")).toBeDisabled();
+  const data=await page.evaluate(()=>window.calls.filter(x=>x.type==="daily_brief/collections/save").at(-1).items.at(-1));
+  expect(data.target_value).toBe("a@im.wechat");
+  expect(data.target_field).toBe("recipient");
+  expect(data.message_field).toBe("message");
+  expect(data.title_field).toBe("title");
+  expect(data.event_key_field).toBe("event_key");
+  expect(data.ttl_field).toBe("ttl_seconds");
+  expect(data.notification_data).toEqual({level:"normal"});
+});
+test("manual target and server validation stay in editor",async({page})=>{
+  await page.locator('[data-tab="recipients"]').click();
+  await page.locator("#add").click();
+  await page.locator('[data-c="name"]').fill("示例丙");
+  await page.locator("#delivery-route").selectOption("script:script.wechat_demo");
+  await page.locator("#collection-form button[type=submit]").click();
+  await expect(page.locator("#collection-error")).toContainText("接收目标不能为空");
+  await page.locator("#target-choice").selectOption("__manual__");
+  await page.locator('[data-c="target_value"]').fill("bad-target");
+  await page.locator("#collection-form button[type=submit]").click();
+  await expect(page.locator("#collection-error")).toContainText("接收目标无效");
+  await expect(page.locator("#collection-editor")).toBeVisible();
+  await page.locator('[data-c="target_value"]').fill("manual-target");
+  await page.locator("#collection-form button[type=submit]").click();
+  await expect(page.locator("#collection-editor")).toHaveCount(0);
+  const data=await page.evaluate(()=>window.calls.filter(x=>x.type==="daily_brief/collections/validate").at(-1).items.at(-1));
+  expect(data.target_value).toBe("manual-target");
+});
+test("unknown action requires explicit routing and modal footer stays visible",async({page})=>{
+  await page.locator('[data-tab="recipients"]').click();
+  await page.locator("#add").click();
+  await page.locator('[data-c="name"]').fill("示例丙");
+  await page.locator("#delivery-route").selectOption("script:script.untyped");
+  await expect(page.locator('[data-c="message_field"]')).toBeVisible();
+  await page.locator("#collection-form button[type=submit]").click();
+  await expect(page.locator("#collection-error")).toContainText("请配置定向参数");
+  await page.locator('[data-c="dedicated"]').check();
+  const scroll=page.locator("#collection-editor .dialog-scroll");
+  await scroll.evaluate(el=>el.scrollTop=el.scrollHeight);
+  const footer=await page.locator("#collection-editor .footer").boundingBox(),dialog=await page.locator("#collection-editor").boundingBox();
+  expect(footer.y+footer.height).toBeLessThanOrEqual(dialog.y+dialog.height+1);
+  await page.locator("#collection-form button[type=submit]").click();
+  await expect(page.locator("#collection-editor")).toHaveCount(0);
 });
 test("profile fixed modules toggle and sort",async({page})=>{
   await page.locator('[data-tab="profiles"]').click();
@@ -118,6 +197,7 @@ test("recipient parameters, differentiated preview and confirmed send",async({pa
   await page.locator('[data-tab="recipients"]').click();
   await page.locator(".edit").first().click();
   await page.locator('[data-c="target_value"]').fill("target-new");
+  await page.locator("#advanced-settings summary").click();
   await page.locator('[data-c="event_key_field"]').fill("event_key");
   await page.locator("#collection-extra").fill('{"level":"normal"}');
   await page.locator("#collection-form button[type=submit]").click();

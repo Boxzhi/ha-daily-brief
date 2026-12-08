@@ -84,3 +84,10 @@ def test_runtime_dispatch_isolation():
             await runtime.send(automatic=True)
             assert len(calls)==2
     asyncio.run(run())
+
+def test_simplified_settings_contract():
+    from custom_components.daily_brief.panel import validate_collection, global_view
+    from custom_components.daily_brief.profiles import migrate
+    from custom_components.daily_brief.const import DEFAULTS
+    assert validate_collection._ws_command=="daily_brief/collections/validate"
+    assert set(global_view(migrate(DEFAULTS)))=={"global_auto","history_days","default_profile_id"}

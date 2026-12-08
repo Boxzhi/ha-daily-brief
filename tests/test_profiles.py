@@ -52,3 +52,31 @@ def test_routing_requires_target_or_dedicated_action():
         normalize_recipient({**base,"target_field":"recipient","target_value":" "},{},lambda *args:True)
     value=normalize_recipient({**base,"target_field":"recipient","target_value":"example","event_key_field":"event_key","ttl_field":"ttl_seconds"},{},lambda *args:True)
     assert value["target_value"]=="example" and not value["legacy"]
+
+def test_migrate_inherited_locations_without_changing_existing_targets():
+    cfg=migrate({**DEFAULTS,"channel":"script","notification_action":"script.example"})
+    old={**cfg,"use_home":False,"latitude":28.1,"longitude":116.2,"place":"旧地点","weather_cache_minutes":30}
+    old["recipients"]=[
+        dict(id="a",location_mode="default",fallback_mode="default",place=""),
+        dict(id="b",location_mode="entity",fallback_mode="default",place="",location_entity="person.example"),
+        dict(id="c",location_mode="custom",fallback_mode="home",latitude=31.0,longitude=118.0,place="自定义"),
+        dict(id="d",location_mode="home",fallback_mode="home",place="家"),
+    ]
+    result=migrate(old)
+    a,b,c,d=result["recipients"]
+    assert (a["location_mode"],a["latitude"],a["longitude"],a["place"])==("custom",28.1,116.2,"旧地点")
+    assert (b["location_mode"],b["fallback_mode"],b["fallback_place"])==("entity","custom","旧地点")
+    assert b["location_entity"]=="person.example" and b["place"]==""
+    assert (b["latitude"],b["longitude"])==(28.1,116.2)
+    assert c==old["recipients"][2] and d==old["recipients"][3]
+    assert "use_home" not in result and "weather_cache_minutes" not in result
+    assert result["profiles"]==old["profiles"] and result["birthdays"]==old["birthdays"]
+    assert migrate(result)==result
+
+def test_migration_from_v01_preserves_custom_weather():
+    cfg=migrate({**DEFAULTS,"use_home":False,"latitude":31.2,"longitude":118.1,"place":"示例",
+                 "channel":"script","notification_action":"script.example"})
+    recipient=cfg["recipients"][0]
+    assert recipient["location_mode"]=="custom" and recipient["place"]=="示例"
+    assert (recipient["latitude"],recipient["longitude"])==(31.2,118.1)
+    assert recipient["id"]==LEGACY and recipient["legacy"]

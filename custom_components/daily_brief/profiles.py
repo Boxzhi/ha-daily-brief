@@ -26,8 +26,8 @@ def migrate_locations(cfg):
                 r["fallback_place"] = r.get("place") or cfg.get("place", "")
                 if mode == "custom":
                     r["latitude"], r["longitude"] = cfg.get("latitude"), cfg.get("longitude")
-    result["weather_cache_minutes"] = WEATHER_CACHE_MINUTES
-    result["location_max_minutes"] = LOCATION_MAX_MINUTES
+    for key in ("use_home","latitude","longitude","place","weather_cache_minutes","location_max_minutes"):
+        result.pop(key,None)
     return result
 
 def migrate(cfg):
@@ -47,8 +47,6 @@ def migrate(cfg):
         **section_view("modules", cfg), weather_fields=list(cfg["weather_fields"]))]
     result["default_profile_id"] = DEFAULT_PROFILE
     result["global_auto"] = cfg["auto"]
-    result["weather_cache_minutes"] = 15
-    result["location_max_minutes"] = 120
     result["history_days"] = 30
     for kind in KINDS:
         result[kind] = [dict(r, audience="selected" if recipients else "none",

@@ -20,7 +20,7 @@ async def async_migrate_entry(hass,entry):
         return False
     if entry.version<3:
         cfg=migrate(settings(entry))
-        hass.config_entries.async_update_entry(entry,options={**entry.options,**cfg},version=3)
+        hass.config_entries.async_update_entry(entry,options=cfg,version=3)
     return True
 
 async def async_setup_entry(hass:HomeAssistant,entry:ConfigEntry):

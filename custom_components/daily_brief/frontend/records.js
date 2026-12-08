@@ -65,7 +65,7 @@ class DailyBriefRecords extends HTMLElement{
   connectedCallback(){this.render();if(this._hass&&!this.snapshot&&!this.loading)this.load()}
   get root(){return this.shadowRoot}
   ws(type,extra={}){return this._hass.callWS({type:"daily_brief/"+type,...extra})}
-  async load(){this.loading=true;this.error="";this.render();try{this.snapshot=await this.ws("records/get");if(!this._hass.services){try{this.serviceDescriptions=await this._hass.callWS({type:"get_services"})}catch(e){this.serviceDescriptions={}}}this.draft=clone(this.snapshot.records);this.settingDraft=clone(this.snapshot.settings||{});this.collections=clone(this.snapshot.collections||{});this.extraText=undefined;this.dirty.clear()}catch(e){this.error=e.message||"无法读取配置"}finally{this.loading=false;this.render()}}
+  async load(){this.loading=true;this.error="";this.render();try{this.snapshot=await this.ws("records/get");if(!this._hass.services||!Object.keys(this._hass.services).length){try{this.serviceDescriptions=await this._hass.callWS({type:"get_services"})}catch(e){this.serviceDescriptions={}}}this.draft=clone(this.snapshot.records);this.settingDraft=clone(this.snapshot.settings||{});this.collections=clone(this.snapshot.collections||{});this.extraText=undefined;this.dirty.clear()}catch(e){this.error=e.message||"无法读取配置"}finally{this.loading=false;this.render()}}
   list(){return this.draft?.[this.kind]||[]}
   render(){
     const ready=!!this.snapshot&&!this.loading,home=this.kind==="home";
@@ -244,7 +244,9 @@ class DailyBriefRecords extends HTMLElement{
     const route=d.querySelector("#delivery-route");if(route)route.onchange=()=>{this.configureRoute(r,route.value);this.renderCollectionEditor()};
     const target=d.querySelector("#target-choice");if(target)target.onchange=()=>{this.manualTarget=target.value==="__manual__";r.target_value=this.manualTarget?"":target.value;this.renderCollectionEditor()};
     const details=d.querySelector("#advanced-settings");if(details)details.ontoggle=()=>{this.collectionAdvanced=details.open};
-    d.querySelectorAll("[data-c]").forEach(el=>{const key=el.dataset.c;el.addEventListener(el.type==="checkbox"||el.tagName==="SELECT"?"change":"input",()=>{r[key]=el.type==="checkbox"?el.checked:el.type==="number"?(el.value===""?null:Number(el.value)):el.value;
+    d.querySelectorAll("[data-c]").forEach(el=>{const key=el.dataset.c;el.addEventListener(el.type==="checkbox"||el.tagName==="SELECT"?"change":"input",()=>{const previous=r[key];r[key]=el.type==="checkbox"?el.checked:el.type==="number"?(el.value===""?null:Number(el.value)):el.value;
+      if(key==="location_mode"&&previous!==r[key]){r.place="";if(r[key]==="custom"){r.latitude=null;r.longitude=null}if(r[key]==="entity"&&r.fallback_mode==="custom"){r.fallback_place="";r.latitude=null;r.longitude=null}}
+      if(key==="fallback_mode"&&previous!==r[key]){r.fallback_place="";if(r[key]==="custom"){r.latitude=null;r.longitude=null}}
       if(["location_mode","fallback_mode","catchup"].includes(key))this.renderCollectionEditor();
     });if(key==="target_field")el.onchange=()=>{if(r.target_field)r.dedicated=false;this.manualTarget=false;this.renderCollectionEditor()}});
     d.querySelectorAll("[data-cmulti]").forEach(el=>el.onchange=()=>{const key=el.dataset.cmulti,v=el.dataset.value,list=r[key]||[];r[key]=el.checked?[...list.filter(x=>x!==v),v]:list.filter(x=>x!==v)});
@@ -253,7 +255,7 @@ class DailyBriefRecords extends HTMLElement{
     d.querySelectorAll(".module-order .row").forEach(row=>this.bindDrag(row,Number(row.dataset.index),d.querySelector(".dialog-scroll"),(a,b)=>{if(a===b||b<0||b>=r.module_order.length)return;const [v]=r.module_order.splice(a,1);r.module_order.splice(b,0,v);this.renderCollectionEditor()}));
     d.querySelector("#collection-cancel").onclick=()=>d.close();
     d.querySelector("#collection-form").onsubmit=async e=>{
-      e.preventDefault();const submit=d.querySelector('button[type="submit"]');if(submit.disabled)return;submit.disabled=true;
+      e.preventDefault();const submit=d.querySelector('button[type="submit"]');if(submit.disabled)return;submit.disabled=true;const controls=[...d.querySelectorAll("input,select,textarea,button")].filter(el=>el!==submit&&el.id!=="collection-cancel"&&!el.disabled);controls.forEach(el=>el.disabled=true);
       try{
         if(!r.name.trim())throw Error("请输入名称");
         if(k==="recipients"){
@@ -267,7 +269,7 @@ class DailyBriefRecords extends HTMLElement{
         await this.ws("collections/validate",{kind:k,revision:this.snapshot.config_revision,items});
         if(!d.open||!d.isConnected)return;
         this.collections[k]=items;d.close();this.mark()
-      }catch(ex){if(d.isConnected)d.querySelector("#collection-error").textContent=ex.message||"配置无效"}finally{submit.disabled=false}
+      }catch(ex){if(d.isConnected)d.querySelector("#collection-error").textContent=ex.message||"配置无效"}finally{submit.disabled=false;controls.forEach(el=>el.disabled=false)}
     }
   }
 
