@@ -80,6 +80,8 @@ def weather_sections(w, cfg):
 
 def render(today, weather, cfg):
     basic, alerts, advice = weather_sections(weather, cfg)
+    if weather and weather.get("weather_date",today.isoformat())!=today.isoformat():
+        basic.insert(1,"当地天气日期："+weather["weather_date"])
     blocks = {
         "date": [f"{today.month}月{today.day}日 · 星期{'一二三四五六日'[today.weekday()]}"],
         "weather": basic, "alerts": alerts, "advice": advice,

@@ -85,7 +85,7 @@ class BriefRuntime:
         lat=self.hass.config.latitude if loc["use_home"] else loc["latitude"]
         lon=self.hass.config.longitude if loc["use_home"] else loc["longitude"]
         if lat is None or lon is None: return None
-        key=(round(lat,4),round(lon,4),today.isoformat())
+        key=(lat,lon,today.isoformat())
         now=dt_util.now()
         cached=self.weather_cache.get(key)
         if cached and (now-cached[0]).total_seconds()<cfg.get("weather_cache_minutes",15)*60:
@@ -185,7 +185,9 @@ class BriefRuntime:
                     if not self.hass.services.has_service(*(recipient["notification_action"].split(".",1) if recipient["channel"] in ("script","action") else ("notify","send_message"))):
                         raise HomeAssistantError("Notification action is unavailable")
                 except Exception:
-                    results.append(dict(recipient_id=recipient["id"],status="generation_failed"))
+                    record=dict(profile_id=profile["id"],recipient_id=recipient["id"],time=dt_util.now().isoformat(),automatic=automatic,status="generation_failed")
+                    self.meta["history"].append(record)
+                    results.append(record)
                     continue
                 event_key=f"daily_brief|{key}" if automatic else f"daily_brief|manual|{uuid4().hex}"
                 deadline=now.replace(hour=time.fromisoformat(profile["catchup_until"]).hour,minute=time.fromisoformat(profile["catchup_until"]).minute,second=0,microsecond=0)
@@ -210,6 +212,7 @@ class BriefRuntime:
                 self.prune()
                 await self.store.async_save(self.meta)
             if results:
+                self.prune()
                 statuses={r["status"] for r in results}
                 self.changed(next(iter(statuses)) if len(statuses)==1 else "partial")
                 await self.store.async_save(self.meta)

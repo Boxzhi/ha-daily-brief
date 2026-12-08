@@ -115,7 +115,8 @@ def normalize_recipient(value, existing, has_service):
             if not str(notification["notification_data"]["recipient"] or "").strip():
                 raise ValueError("指定接收目标不能为空")
     if legacy and target_field:
-        legacy=False
+        # Never silently transform the existing group identity into a personal identity.
+        raise ValueError("请新增独立接收人，再停用原群发目标")
     return dict(id=ident,name=name,enabled=flag(value,"enabled"),legacy=legacy,
         location_mode=mode,fallback_mode=fallback,latitude=lat,longitude=lon,
         location_entity=entity,place=text({"place":value.get("place","")},"place"),
@@ -125,7 +126,7 @@ def normalize_recipient(value, existing, has_service):
 def normalize_profile(value, existing, recipient_ids):
     ident = _identity(value,existing)
     basic = normalize_section("basic",section_view("basic",value))
-    modules = normalize_section("modules",section_view("modules",value))
+    modules = normalize_section("modules",{"module_order":value["module_order"],"modules":value["modules"]})
     return dict(id=ident,name=_name(value),enabled=flag(value,"enabled"),
         recipient_ids=members(value,"recipient_ids",recipient_ids),
         weather_fields=members(value,"weather_fields",WEATHER_FIELDS),**basic,**modules)
