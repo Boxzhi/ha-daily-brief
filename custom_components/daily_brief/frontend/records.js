@@ -1,7 +1,7 @@
 /* Daily Brief scoped record editor, no global HA component patches. */
 const KINDS={anniversaries:"纪念日管理",birthdays:"生日管理",growth:"成长记录"};
-const SECTIONS={basic:"基础设置",weather:"天气设置",...KINDS,modules:"消息模块管理",notification:"通知设置",preview:"消息预览"};
-const GROUPS=[["基础配置",["basic","weather"]],["个人记录",["anniversaries","birthdays","growth"]],["消息配置",["modules","notification","preview"]]];
+const SECTIONS={basic:"基础设置",weather:"天气设置",...KINDS,recipients:"通知接收人管理",profiles:"通知方案管理",preview:"消息预览",history:"通知记录"};
+const GROUPS=[["基础配置",["basic","weather"]],["个人记录",["anniversaries","birthdays","growth"]],["通知配置",["recipients","profiles","preview"]],["运行管理",["history"]]];
 const MODULES={date:"日期及星期",weather:"天气信息",alerts:"天气异常提醒",advice:"生活建议",anniversaries:"纪念日",birthdays:"生日提醒",growth:"成长记录"};
 function firstWeekday(locale){
   const weekdays=["sunday","monday","tuesday","wednesday","thursday","friday","saturday"];
@@ -18,7 +18,7 @@ function firstWeekday(locale){
   return 1;
 }
 const WEATHER={current:"当前天气",today:"今日预报",feels_like:"体感温度",humidity:"湿度",wind:"风向风力",rain:"降雨提醒",cooling:"降温提醒",air:"PM2.5异常",uv:"紫外线异常",visibility:"能见度异常",sun:"日出日落"};
-const icons={back:"arrow-left",next:"chevron-right",prev:"chevron-left",first:"chevron-double-left",last:"chevron-double-right",drag:"drag-horizontal-variant",edit:"pencil-outline",delete:"trash-can-outline",plus:"plus",close:"close",calendar:"calendar",basic:"cog-outline",weather:"weather-partly-cloudy",anniversaries:"heart-outline",birthdays:"cake-variant-outline",growth:"baby-face-outline",modules:"format-list-bulleted",notification:"bell-outline",preview:"message-text-outline"};
+const icons={back:"arrow-left",next:"chevron-right",prev:"chevron-left",first:"chevron-double-left",last:"chevron-double-right",drag:"drag-horizontal-variant",edit:"pencil-outline",delete:"trash-can-outline",plus:"plus",close:"close",calendar:"calendar",basic:"cog-outline",weather:"weather-partly-cloudy",anniversaries:"heart-outline",birthdays:"cake-variant-outline",growth:"baby-face-outline",recipients:"account-multiple-outline",profiles:"bell-outline",history:"history",preview:"message-text-outline"};
 const icon=name=>'<ha-icon icon="mdi:'+icons[name]+'" aria-hidden="true"></ha-icon>';
 
 const MODES={elapsed:"累计天数",countdown:"倒计时",both:"累计与倒计时",anniversary:"仅当天提醒"};
@@ -63,11 +63,11 @@ class DailyBriefRecords extends HTMLElement{
   connectedCallback(){this.render();if(this._hass&&!this.snapshot&&!this.loading)this.load()}
   get root(){return this.shadowRoot}
   ws(type,extra={}){return this._hass.callWS({type:"daily_brief/"+type,...extra})}
-  async load(){this.loading=true;this.error="";this.render();try{this.snapshot=await this.ws("records/get");this.draft=clone(this.snapshot.records);this.settingDraft=clone(this.snapshot.settings||{});this.extraText=undefined;this.dirty.clear()}catch(e){this.error=e.message||"无法读取配置"}finally{this.loading=false;this.render()}}
+  async load(){this.loading=true;this.error="";this.render();try{this.snapshot=await this.ws("records/get");this.draft=clone(this.snapshot.records);this.settingDraft=clone(this.snapshot.settings||{});this.collections=clone(this.snapshot.collections||{});this.extraText=undefined;this.dirty.clear()}catch(e){this.error=e.message||"无法读取配置"}finally{this.loading=false;this.render()}}
   list(){return this.draft?.[this.kind]||[]}
   render(){
     const ready=!!this.snapshot&&!this.loading,home=this.kind==="home";
-    const body=this.loading?"加载中…":!ready?"<button id=retry>重新加载</button>":home?this.homeMarkup():KINDS[this.kind]?this.listMarkup():this.kind==="preview"?this.previewMarkup():this.settingsMarkup();
+    const body=this.loading?"加载中…":!ready?"<button id=retry>重新加载</button>":home?this.homeMarkup():KINDS[this.kind]?this.listMarkup():this.kind==="preview"?this.previewMarkup():this.kind==="history"?this.historyMarkup():["recipients","profiles"].includes(this.kind)?this.collectionMarkup():this.settingsMarkup();
     this.root.innerHTML='<style>'+styles+'</style><main><div class="wrap"><header><button class="icon" id="back" aria-label="返回">'+icon("back")+'</button><h1>'+esc(home?"Daily Brief":SECTIONS[this.kind])+'</h1></header><div id="body">'+body+'</div><div class="error" role="alert">'+esc(this.error)+'</div><div id="dialogs"></div></div></main>';
     this.root.querySelector("#back").onclick=()=>{if(this._busy)return;if(!home){this.navigate("home");return}if(this.dirty.size&&!confirm("尚有未提交的修改，确定离开？"))return;location.href="/config/integrations/integration/daily_brief"};
     const retry=this.root.querySelector("#retry");if(retry)retry.onclick=()=>this.load();
@@ -75,9 +75,11 @@ class DailyBriefRecords extends HTMLElement{
     if(home)this.root.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>this.navigate(b.dataset.tab));
     else if(KINDS[this.kind])this.bindList();
     else if(this.kind==="preview")this.bindPreview();
+    else if(this.kind==="history")this.bindHistory();
+    else if(["recipients","profiles"].includes(this.kind))this.bindCollection();
     else this.bindSettings();
   }
-  navigate(kind){if(this._busy)return;this.kind=kind;this.error="";this.previewStatus="";this.render();if(kind==="preview")this.generatePreview()}
+  navigate(kind){if(this._busy)return;if(this.dirty.size&&kind!==this.kind){if(!confirm("尚有未保存的修改，确定放弃？"))return;this.applySnapshot(this.snapshot)}this.kind=kind;this.error="";this.previewStatus="";this.render();if(kind==="preview"){this.previewProfile=this.snapshot.default_profile_id;this.previewRecipient=this.previewTargets()[0]?.id||"";this.generatePreview()}if(kind==="history")this.refreshHistory()}
   homeMarkup(){return GROUPS.map(([title,keys])=>'<div class="group"><div class="group-title">'+title+'</div><div class="group-list">'+keys.map(k=>'<button class="entry" data-tab="'+k+'">'+icon(k)+'<span>'+SECTIONS[k]+'</span>'+(this.dirty.has(k)?'<small>未保存</small>':'')+icon("next")+'</button>').join("")+'</div></div>').join("")}
   settingsMarkup(){
     const k=this.kind,r=this.settingDraft[k];if(!r)return '<button id="retry">重新加载</button>';
@@ -86,8 +88,8 @@ class DailyBriefRecords extends HTMLElement{
     const select=(key,label,opts)=>'<label class="field">'+label+'<select data-setting="'+key+'">'+Object.entries(opts).map(([v,n])=>'<option value="'+esc(v)+'" '+(r[key]===v?'selected':'')+'>'+esc(n)+'</option>').join("")+'</select></label>';
     const multi=(key,opts)=>Object.entries(opts).map(([v,label])=>'<label class="switch-line"><span>'+esc(label)+'</span><input class="toggle" type="checkbox" data-multi="'+key+'" data-value="'+esc(v)+'" '+((r[key]||[]).includes(v)?'checked':'')+'></label>').join("");
     let content="";
-    if(k==="basic")content=chk("auto","自动推送",r.auto)+input("title","消息标题")+input("send_time","推送时间","time")+'<small class="muted">HA 系统时区：'+esc(this.snapshot.time_zone)+'</small><div class="group-title">推送日期</div><div class="week">'+["一","二","三","四","五","六","日"].map((x,i)=>'<label><input type="checkbox" data-multi="weekdays" data-value="'+i+'" '+(r.weekdays.includes(String(i))?'checked':'')+'><span>'+x+'</span></label>').join("")+'</div>'+chk("catchup","错过后补发",r.catchup)+(r.catchup?input("catchup_until","最晚补发时间","time"):"");
-    if(k==="weather")content=chk("use_home","使用 HA 家庭位置",r.use_home)+(r.use_home?"":input("latitude","纬度","number")+input("longitude","经度","number"))+input("place","地区显示名称（可选）")+'<div class="group-title">天气信息</div>'+multi("weather_fields",Object.fromEntries(Object.entries(WEATHER).filter(([key])=>["current","today","feels_like","humidity","wind","sun"].includes(key))))+'<div class="group-title">异常提醒</div>'+multi("weather_fields",Object.fromEntries(Object.entries(WEATHER).filter(([key])=>["rain","cooling","air","uv","visibility"].includes(key))));
+    if(k==="basic")content=chk("global_auto","全局自动推送",r.global_auto)+select("default_profile_id","默认通知方案",Object.fromEntries([["","请选择"],...(this.collections.profiles||[]).map(p=>[p.id,p.name])]))+input("history_days","通知历史保留天数","number")+'<div class="group-title">新建方案默认设置</div>'+input("title","消息标题")+input("send_time","推送时间","time")+'<small class="muted">HA 系统时区：'+esc(this.snapshot.time_zone)+'</small><div class="group-title">推送日期</div><div class="week">'+["一","二","三","四","五","六","日"].map((x,i)=>'<label><input type="checkbox" data-multi="weekdays" data-value="'+i+'" '+(r.weekdays.includes(String(i))?'checked':'')+'><span>'+x+'</span></label>').join("")+'</div>'+chk("catchup","错过后补发",r.catchup)+(r.catchup?input("catchup_until","最晚补发时间","time"):"");
+    if(k==="weather")content=chk("use_home","默认使用 HA 家庭位置",r.use_home)+(r.use_home?"":input("latitude","纬度","number")+input("longitude","经度","number")+this.searchMarkup())+input("place","地区显示名称（可选）")+input("weather_cache_minutes","天气缓存有效期（分钟）","number")+input("location_max_minutes","动态定位有效期（分钟）","number");
     if(k==="modules")content='<div class="list">'+r.module_order.map((v,i)=>'<div class="row" data-index="'+i+'"><button class="handle" aria-label="拖动排序，或按上下箭头">'+icon("drag")+'</button><div class="item">'+esc(MODULES[v])+'</div><input aria-label="'+esc(MODULES[v])+'" class="toggle" type="checkbox" data-multi="modules" data-value="'+v+'" '+(r.modules.includes(v)?'checked':'')+'></div>').join("")+'</div>';
     if(k==="notification"){
       content=select("channel","通知方式",{none:"未配置 / 禁用",entity:"通知实体",action:"通知动作",script:"自定义脚本"});
@@ -113,15 +115,116 @@ class DailyBriefRecords extends HTMLElement{
     const extra=this.root.querySelector("#extra");if(extra)extra.oninput=()=>{this.extraText=extra.value;dirty()};
     this.root.querySelector("#discard").onclick=()=>{this.settingDraft[this.kind]=clone(this.snapshot.settings[this.kind]);this.dirty.delete(this.kind);if(this.kind==="notification")this.extraText=undefined;this.error="";this.render()};
     this.root.querySelector("#save").onclick=()=>this.saveSettings();
-    if(this.kind==="modules")this.root.querySelectorAll(".row").forEach(row=>this.bindDrag(row,Number(row.dataset.index)));
+    if(this.kind==="weather")this.bindSearch(this.root,r,()=>{dirty();this.render()});
   }
   async saveSettings(){if(this._busy)return;const section=this.kind,data=clone(this.settingDraft[section]);if(section==="notification"&&data.channel!=="none"){try{if(this.extraText!==undefined)data.notification_data=JSON.parse(this.extraText);if(!data.notification_data||Array.isArray(data.notification_data)||typeof data.notification_data!=="object")throw Error()}catch(e){this.error="附加参数必须是有效 JSON 对象";this.render();return}}
-    this._busy=true;this.render();try{const s=await this.ws("settings/save",{section,revision:this.snapshot.settings_revisions[section],settings:data});this.snapshot.settings[section]=s.settings[section];this.snapshot.settings_revisions[section]=s.settings_revisions[section];this.settingDraft[section]=clone(s.settings[section]);if(section==="notification")this.extraText=undefined;this.dirty.delete(section);this.error=""}catch(e){this.error=e.message||"保存失败"}finally{this._busy=false;this.render()}}
-  previewMarkup(){return (this.dirty.size?'<p class="notice">预览及发送使用已保存配置，未保存的修改不会生效。</p>':'')+'<div class="preview">'+(this.previewData?'<h2>'+esc(this.previewData.title)+'</h2><div class="message">'+esc(this.previewData.message)+'</div>':'<p class="muted">暂无预览</p>')+'</div><div class="notice" role="status">'+esc(this.previewStatus)+'</div><div class="footer"><button id="generate" '+(this._busy?'disabled':'')+'>重新生成</button><button class="primary" id="send" '+(this._busy||!this.previewData?.message||this.snapshot.settings?.notification?.channel==="none"?'disabled':'')+'>手动发送</button></div>'}
-  bindPreview(){this.root.querySelector("#generate").onclick=()=>this.generatePreview();this.root.querySelector("#send").onclick=()=>this.sendPreview()}
-  async generatePreview(){if(this._busy)return;this._busy=true;this.error="";this.previewStatus="正在生成…";this.previewData=null;this.render();try{this.previewData=await this.ws("preview");this.previewStatus=""}catch(e){this.error=e.message||"预览生成失败";this.previewStatus=""}finally{this._busy=false;this.render()}}
-  async sendPreview(){if(this._busy||!confirm("确认立即发送一条每日早报？手动发送可能重复。"))return;this._busy=true;this.error="";this.previewStatus="正在发送…";this.render();try{const result=await this.ws("send",{confirmed:true});this.previewStatus=result.status==="dispatched"?"通知动作已执行，请核实接收端":"请核实通知状态："+result.status}catch(e){this.error=e.message||"发送结果不确定，请先核实接收端";this.previewStatus=""}finally{this._busy=false;this.render()}}
-  listMarkup(){return '<div class="list">'+this.list().map((r,i)=>'<div class="row" data-index="'+i+'">'+(this.list().length>1?'<button class="handle" aria-label="拖动排序，或按上下箭头" title="拖动排序">'+icon("drag")+'</button>':'')+'<div class="item"><b>'+esc(r.name)+'</b><small>'+esc((r.calendar==="lunar"?"农历 "+(r.leap?"闰 ":""):"")+r.date+(r.enabled===false?" · 已停用":""))+'</small></div><button class="icon edit" aria-label="编辑">'+icon("edit")+'</button><button class="icon delete" aria-label="删除">'+icon("delete")+'</button></div>').join("")+'</div>'+(!this.list().length?'<p class="muted">暂无记录</p>':'')+'<button id="add">'+icon("plus")+' 添加</button>'+this.footerMarkup()}
+    this._busy=true;this.render();try{const s=await this.ws("settings/save",{section,revision:this.snapshot.settings_revisions[section],settings:data});this.applySnapshot(s);this.error=""}catch(e){this.error=e.message||"保存失败"}finally{this._busy=false;this.render()}}
+  applySnapshot(s){this.snapshot=s;this.draft=clone(s.records);this.settingDraft=clone(s.settings);this.collections=clone(s.collections||{});this.dirty.clear()}
+  recipients(){return this.collections?.recipients||[]}
+  profiles(){return this.collections?.profiles||[]}
+  nameOf(id){return this.recipients().find(r=>r.id===id)?.name||"已删除接收人"}
+  audienceText(r){return r.audience==="all"?"全部接收人":r.audience==="selected"&&r.recipient_ids?.length?r.recipient_ids.map(i=>this.nameOf(i)).join("、"):"不通知"}
+  collectionMarkup(){
+    const k=this.kind,list=this.collections[k]||[];
+    return '<div class="list">'+list.map((r,i)=>'<div class="row" data-index="'+i+'"><div class="item"><b>'+esc(r.name)+'</b><small>'+esc(k==="recipients"?(r.legacy?"旧版群发目标 · ":"")+(r.channel==="entity"?(r.notify_entities||[]).join("、"):r.notification_action||"未配置"):""+String(r.send_time).slice(0,5)+" · "+r.recipient_ids.map(x=>this.nameOf(x)).join("、"))+'</small><small>'+esc(r.enabled?"":"已停用")+'</small></div><button class="icon edit" aria-label="编辑">'+icon("edit")+'</button>'+(k==="profiles"?'<button class="icon copy" aria-label="复制">'+icon("plus")+'</button>':'')+'<button class="icon delete" aria-label="删除">'+icon("delete")+'</button></div>').join("")+'</div>'+(!list.length?'<p class="muted">暂无记录</p>':'')+'<button id="add">'+icon("plus")+' 添加</button>'+this.footerMarkup()
+  }
+  bindCollection(){
+    const k=this.kind,list=this.collections[k];
+    this.root.querySelector("#add").onclick=()=>this.openCollectionEditor(-1);
+    this.root.querySelector("#discard").onclick=()=>{this.applySnapshot(this.snapshot);this.render()};
+    this.root.querySelector("#save").onclick=()=>this.saveCollection();
+    this.root.querySelectorAll(".row").forEach(row=>{
+      const i=Number(row.dataset.index);
+      row.querySelector(".edit").onclick=()=>this.openCollectionEditor(i);
+      row.querySelector(".delete").onclick=()=>{if(confirm(k==="recipients"?"删除后会清理关联通知方案及个人记录的接收范围，确定删除？":"确定删除通知方案？")){list.splice(i,1);this.mark()}};
+      const copy=row.querySelector(".copy");if(copy)copy.onclick=()=>this.openCollectionEditor(-1,{...clone(list[i]),id:"",name:list[i].name+" 副本"});
+    })
+  }
+  async saveCollection(){
+    if(this._busy)return;
+    const k=this.kind;this._busy=true;this.render();
+    try{const s=await this.ws("collections/save",{kind:k,revision:this.snapshot.config_revision,items:this.collections[k]});this.applySnapshot(s);this.error=""}catch(e){this.error=e.message||"保存失败"}finally{this._busy=false;this.render()}
+  }
+  openCollectionEditor(index,copy){
+    const k=this.kind;
+    const defaults=k==="recipients"?{name:"",enabled:true,location_mode:"default",fallback_mode:"default",location_entity:"",latitude:null,longitude:null,place:"",channel:"script",notification_action:"",notify_entities:[],include_title:true,message_field:"message",title_field:"title",notification_data:{},target_field:"",target_value:"",event_key_field:"",ttl_field:"",dedicated:false}:{...clone(this.snapshot.settings.basic),name:"",enabled:true,auto:true,recipient_ids:[],modules:Object.keys(MODULES),module_order:Object.keys(MODULES),weather_fields:Object.keys(WEATHER).filter(x=>x!=="sun")};
+    this.collectionIndex=index;this.collectionEdit=copy||(index>=0?clone(this.collections[k][index]):defaults);
+    this.collectionExtra=JSON.stringify(this.collectionEdit.notification_data||{},null,2);
+    this.root.querySelector("#dialogs").innerHTML='<dialog id="collection-editor"></dialog>';
+    this.renderCollectionEditor();this.root.querySelector("#collection-editor").showModal();
+  }
+  searchMarkup(){return '<div class="bar"><input id="place-query" placeholder="城市或地点"><button type="button" id="place-search">搜索</button></div><div id="place-results"></div>'}
+  bindSearch(root,r,changed){
+    const b=root.querySelector("#place-search");if(!b)return;
+    b.onclick=async()=>{const q=root.querySelector("#place-query").value.trim(),result=root.querySelector("#place-results");if(!q)return;b.disabled=true;
+      try{const rows=await this.ws("weather/search",{query:q});result.innerHTML=rows.map((x,i)=>'<button type="button" data-place="'+i+'" class="entry">'+esc([x.name,x.admin1,x.country].filter(Boolean).join(" · "))+'</button>').join("")||'<p class="muted">未找到地点</p>';
+        result.querySelectorAll("[data-place]").forEach(el=>el.onclick=()=>{const x=rows[Number(el.dataset.place)];r.latitude=x.latitude;r.longitude=x.longitude;r.place=x.name;changed()})
+      }catch(e){result.textContent=e.message||"搜索失败"}finally{b.disabled=false}
+    }
+  }
+  renderCollectionEditor(){
+    const r=this.collectionEdit,k=this.kind,d=this.root.querySelector("#collection-editor");
+    const input=(key,label,type="text")=>'<label class="field">'+label+'<input data-c="'+key+'" type="'+type+'" '+(type==="number"?'step="any"':'')+' value="'+esc(type==="time"?String(r[key]||"").slice(0,5):r[key])+'"></label>';
+    const check=(key,label)=>'<label class="switch-line"><span>'+label+'</span><input class="toggle" type="checkbox" data-c="'+key+'" '+(r[key]?'checked':'')+'></label>';
+    const select=(key,label,opts)=>'<label class="field">'+label+'<select data-c="'+key+'">'+Object.entries(opts).map(([v,n])=>'<option value="'+esc(v)+'" '+(r[key]===v?'selected':'')+'>'+esc(n)+'</option>').join("")+'</select></label>';
+    const multi=(key,opts)=>Object.entries(opts).map(([v,n])=>'<label class="switch-line"><span>'+esc(n)+'</span><input class="toggle" type="checkbox" data-cmulti="'+key+'" data-value="'+esc(v)+'" '+((r[key]||[]).includes(v)?'checked':'')+'></label>').join("");
+    let body=input("name","名称")+check("enabled","启用");
+    if(k==="recipients"){
+      body+='<div class="group-title">天气位置</div>'+select("location_mode","定位方式",{default:"全局默认位置",home:"HA 家庭位置",custom:"指定城市或地点",entity:"跟随 HA 位置实体"});
+      if(r.location_mode==="entity"){const opts={"":"请选择",...Object.fromEntries(Object.entries(this._hass.states||{}).filter(([id])=>id.startsWith("person.")||id.startsWith("device_tracker.")).map(([id,s])=>[id,(s.attributes?.friendly_name||id)+" · "+id]))};if(r.location_entity&&!opts[r.location_entity])opts[r.location_entity]=r.location_entity;
+        body+=select("location_entity","位置实体",opts)+select("fallback_mode","定位失效后的备用位置",{default:"全局默认位置",home:"HA 家庭位置",custom:"指定地点",none:"不展示天气"})}
+      if(r.location_mode==="custom"||r.location_mode==="entity"&&r.fallback_mode==="custom")body+=this.searchMarkup()+input("latitude","纬度","number")+input("longitude","经度","number");
+      body+=input("place","地区显示名称（可选）")+'<div class="group-title">通知渠道</div>'+(r.legacy?'<p class="notice">原通知目标可能群发。请新增独立接收人，再停用原目标。</p>':'')+select("channel","通知方式",{none:"未配置",entity:"通知实体",action:"通知动作",script:"自定义脚本"});
+      if(r.channel==="entity"){
+        const opts={"":"请选择",...Object.fromEntries(Object.entries(this._hass.states||{}).filter(([id])=>id.startsWith("notify.")).map(([id,s])=>[id,s.attributes?.friendly_name||id]))};
+        if(r.legacy)body+=multi("notify_entities",opts);
+        else{r.single_entity=r.notify_entities?.[0]||"";body+=select("single_entity","通知实体",opts)}
+        body+=check("include_title","传递标题")
+      }else if(r.channel!=="none"){
+        const opts={"":"请选择"};for(const a of this.snapshot.notification_actions?.[r.channel==="script"?"script":"notify"]||[])opts[a]=a;
+        if(r.notification_action&&!opts[r.notification_action])opts[r.notification_action]=r.notification_action;
+        body+=select("notification_action","通知动作",opts)+input("message_field","消息参数名称")+input("title_field","标题参数名称（空白不传）");
+        if(!r.legacy)body+=input("target_field","定向参数名称")+input("target_value","接收目标")+check("dedicated","确认该动作仅发送给此人（不需要定向参数）");
+        body+=input("event_key_field","幂等键参数（可选）")+input("ttl_field","有效期参数（可选）");
+      }
+      if(r.channel!=="none")body+='<label class="field">附加参数（JSON 对象）<textarea id="collection-extra" rows="4" spellcheck="false">'+esc(this.collectionExtra)+'</textarea></label>';
+    }else{
+      body+=input("title","消息标题")+check("auto","自动推送")+input("send_time","推送时间","time")+'<div class="week">'+["一","二","三","四","五","六","日"].map((x,i)=>'<label><input type="checkbox" data-cmulti="weekdays" data-value="'+i+'" '+(r.weekdays.includes(String(i))?'checked':'')+'><span>'+x+'</span></label>').join("")+'</div>'+check("catchup","错过后补发")+(r.catchup?input("catchup_until","最晚补发时间","time"):"")+'<div class="group-title">通知接收人</div>'+multi("recipient_ids",Object.fromEntries(this.recipients().map(x=>[x.id,x.name+(x.enabled?"":"（已停用）")])))+'<div class="group-title">消息模块（拖动排序）</div><div class="list module-order">'+r.module_order.map((v,i)=>'<div class="row" data-index="'+i+'"><button type="button" class="handle" aria-label="拖动排序，或按上下箭头">'+icon("drag")+'</button><div class="item">'+esc(MODULES[v])+'</div><input class="toggle" aria-label="'+esc(MODULES[v])+'" type="checkbox" data-cmulti="modules" data-value="'+v+'" '+(r.modules.includes(v)?'checked':'')+'></div>').join("")+'</div><div class="group-title">天气信息</div>'+multi("weather_fields",Object.fromEntries(Object.entries(WEATHER).filter(([v])=>["current","today","feels_like","humidity","wind","sun"].includes(v))))+'<div class="group-title">异常提醒</div>'+multi("weather_fields",Object.fromEntries(Object.entries(WEATHER).filter(([v])=>["rain","cooling","air","uv","visibility"].includes(v))))
+    }
+    d.innerHTML='<h2>'+(this.collectionIndex<0?"添加":"编辑")+(k==="recipients"?"接收人":"通知方案")+'</h2><form id="collection-form"><div class="fields">'+body+'</div><div class="error" id="collection-error" role="alert"></div><div class="footer"><button type="button" id="collection-cancel">取消</button><button type="submit" class="primary">保存</button></div></form>';
+    d.querySelectorAll("[data-c]").forEach(el=>{const key=el.dataset.c;el.addEventListener(el.type==="checkbox"||el.tagName==="SELECT"?"change":"input",()=>{r[key]=el.type==="checkbox"?el.checked:el.type==="number"?(el.value===""?null:Number(el.value)):el.value;if(key==="single_entity")r.notify_entities=r[key]?[r[key]]:[];if(["channel","location_mode","fallback_mode","catchup"].includes(key)){if(key==="channel")r.notification_action="";this.renderCollectionEditor()}})});
+    d.querySelectorAll("[data-cmulti]").forEach(el=>el.onchange=()=>{const key=el.dataset.cmulti,v=el.dataset.value,list=r[key]||[];r[key]=el.checked?[...list.filter(x=>x!==v),v]:list.filter(x=>x!==v)});
+    const extra=d.querySelector("#collection-extra");if(extra)extra.oninput=()=>{this.collectionExtra=extra.value};
+    this.bindSearch(d,r,()=>this.renderCollectionEditor());
+    d.querySelectorAll(".module-order .row").forEach(row=>this.bindDrag(row,Number(row.dataset.index),d,(a,b)=>{if(a===b||b<0||b>=r.module_order.length)return;const [v]=r.module_order.splice(a,1);r.module_order.splice(b,0,v);this.renderCollectionEditor()}));
+    d.querySelector("#collection-cancel").onclick=()=>d.close();
+    d.querySelector("#collection-form").onsubmit=e=>{e.preventDefault();try{if(!r.name.trim())throw Error("请输入名称");if(k==="recipients"){r.notification_data=JSON.parse(this.collectionExtra||"{}");if(!r.notification_data||Array.isArray(r.notification_data)||typeof r.notification_data!=="object")throw Error("附加参数必须为 JSON 对象");if(r.target_field&&!r.target_value.trim())throw Error("接收目标不能为空");if(r.single_entity!==undefined)delete r.single_entity}
+      if(this.collectionIndex<0)this.collections[k].push(clone(r));else this.collections[k][this.collectionIndex]=clone(r);d.close();this.mark()
+    }catch(ex){d.querySelector("#collection-error").textContent=ex.message||"配置无效"}}
+  }
+  previewTargets(){const p=this.profiles().find(x=>x.id===this.previewProfile);return this.recipients().filter(r=>r.enabled&&p?.recipient_ids.includes(r.id))}
+  previewMarkup(){
+    const opts=(list,current)=>list.map(x=>'<option value="'+esc(x.id)+'" '+(x.id===current?'selected':'')+'>'+esc(x.name)+'</option>').join("");
+    const targets=this.previewTargets();
+    return '<div class="fields"><label class="field">通知方案<select id="preview-profile">'+opts(this.profiles(),this.previewProfile)+'</select></label><label class="field">通知接收人<select id="preview-recipient">'+opts(targets,this.previewRecipient)+'</select></label></div><div class="preview">'+(this.previewData?'<h2>'+esc(this.previewData.title)+'</h2><div class="message">'+esc(this.previewData.message)+'</div>':'<p class="muted">暂无预览</p>')+'</div><div class="notice" role="status">'+esc(this.previewStatus)+'</div><div class="footer"><button id="generate" '+(this._busy?'disabled':'')+'>重新生成</button><button id="send-all" '+(this._busy||!targets.length?'disabled':'')+'>发送整套方案</button><button class="primary" id="send" '+(this._busy||!this.previewData?.message||!this.previewRecipient?'disabled':'')+'>发送给当前接收人</button></div>'
+  }
+  bindPreview(){
+    this.root.querySelector("#preview-profile").onchange=e=>{this.previewProfile=e.target.value;this.previewRecipient=this.previewTargets()[0]?.id||"";this.generatePreview()};
+    this.root.querySelector("#preview-recipient").onchange=e=>{this.previewRecipient=e.target.value;this.generatePreview()};
+    this.root.querySelector("#generate").onclick=()=>this.generatePreview();this.root.querySelector("#send").onclick=()=>this.sendPreview(false);this.root.querySelector("#send-all").onclick=()=>this.sendPreview(true)
+  }
+  async generatePreview(){if(this._busy||!this.previewProfile)return;this._busy=true;this.error="";this.previewStatus="正在生成…";this.previewData=null;this.render();try{this.previewData=await this.ws("preview",{profile_id:this.previewProfile,...(this.previewRecipient?{recipient_id:this.previewRecipient}:{})});this.previewStatus=""}catch(e){this.error=e.message||"预览生成失败";this.previewStatus=""}finally{this._busy=false;this.render()}}
+  async sendPreview(all){if(this._busy)return;const names=all?this.previewTargets().map(x=>x.name).join("、"):this.nameOf(this.previewRecipient);if(!confirm("确认立即发送给 "+names+"？手动发送可能重复。"))return;this._busy=true;this.error="";this.previewStatus="正在发送…";this.render();try{const result=await this.ws("send",{confirmed:true,profile_id:this.previewProfile,...(!all?{recipient_id:this.previewRecipient}:{})});this.previewStatus=result.status==="dispatched"?"通知动作已执行，请核实接收端":"请核实通知状态："+result.status}catch(e){this.error=e.message||"发送结果不确定，请先核实接收端";this.previewStatus=""}finally{this._busy=false;this.render()}}
+  historyMarkup(){
+    const profiles=Object.fromEntries(this.profiles().map(p=>[p.id,p.name]));
+    const opts=(list,current)=>'<option value="">全部</option>'+list.map(x=>'<option value="'+esc(x.id)+'" '+(x.id===current?'selected':'')+'>'+esc(x.name)+'</option>').join("");
+    const rows=(this.snapshot.history||[]).filter(x=>(!this.historyProfile||x.profile_id===this.historyProfile)&&(!this.historyRecipient||x.recipient_id===this.historyRecipient));
+    const labels={dispatched:"已提交",delivery_unknown:"结果不确定",generation_failed:"生成失败",sending:"正在发送"};
+    return '<div class="fields"><label class="field">通知方案<select id="history-profile">'+opts(this.profiles(),this.historyProfile)+'</select></label><label class="field">接收人<select id="history-recipient">'+opts(this.recipients(),this.historyRecipient)+'</select></label></div><button id="refresh-history">刷新</button><div class="list">'+rows.map(x=>'<div class="row"><div class="item"><b>'+esc(this.nameOf(x.recipient_id))+'</b><small>'+esc(profiles[x.profile_id]||"已删除方案")+' · '+esc(new Date(x.time).toLocaleString())+'</small><small>'+esc(x.automatic?"自动推送":"手动发送")+'</small></div><span>'+esc(labels[x.status]||x.status)+'</span></div>').join("")+'</div>'+(!rows.length?'<p class="muted">暂无通知记录</p>':'')
+  }
+  bindHistory(){this.root.querySelector("#history-profile").onchange=e=>{this.historyProfile=e.target.value;this.render()};this.root.querySelector("#history-recipient").onchange=e=>{this.historyRecipient=e.target.value;this.render()};this.root.querySelector("#refresh-history").onclick=()=>this.refreshHistory()}
+  async refreshHistory(){try{const s=await this.ws("records/get");this.applySnapshot(s);this.render()}catch(e){this.error=e.message||"读取失败";this.render()}}
+  listMarkup(){return '<div class="list">'+this.list().map((r,i)=>'<div class="row" data-index="'+i+'">'+(this.list().length>1?'<button class="handle" aria-label="拖动排序，或按上下箭头" title="拖动排序">'+icon("drag")+'</button>':'')+'<div class="item"><b>'+esc(r.name)+'</b><small>'+esc((r.calendar==="lunar"?"农历 "+(r.leap?"闰 ":""):"")+r.date+(r.enabled===false?" · 已停用":""))+'</small><small>通知：'+esc(this.audienceText(r))+'</small></div><button class="icon edit" aria-label="编辑">'+icon("edit")+'</button><button class="icon delete" aria-label="删除">'+icon("delete")+'</button></div>').join("")+'</div>'+(!this.list().length?'<p class="muted">暂无记录</p>':'')+'<button id="add">'+icon("plus")+' 添加</button>'+this.footerMarkup()}
   bindList(){
     this.root.querySelector("#add").onclick=()=>{if(!this._busy)this.openEditor(-1)};
     this.root.querySelector("#save").onclick=()=>this.save();
@@ -133,29 +236,30 @@ class DailyBriefRecords extends HTMLElement{
       this.bindDrag(row,i);
     })
   }
-  bindDrag(row,i){
+  bindDrag(row,i,scope=this.root,mover=(a,b)=>this.move(a,b)){
       const handle=row.querySelector(".handle");
       if(!handle)return;
-      handle.onkeydown=e=>{if(["ArrowUp","ArrowDown"].includes(e.key)){e.preventDefault();this.move(i,i+(e.key==="ArrowUp"?-1:1))}};
+      handle.onkeydown=e=>{if(["ArrowUp","ArrowDown"].includes(e.key)){e.preventDefault();mover(i,i+(e.key==="ArrowUp"?-1:1))}};
       handle.onpointerdown=e=>{if(this._busy||e.button!==0)return;e.preventDefault();handle.setPointerCapture(e.pointerId);row.classList.add("dragging");let target=i;
-        const move=ev=>{const rows=[...this.root.querySelectorAll(".row")];const main=this.root.querySelector("main"),bounds=main.getBoundingClientRect();if(ev.clientY<bounds.top+45)main.scrollTop-=20;if(ev.clientY>bounds.bottom-45)main.scrollTop+=20;let best=Infinity;rows.forEach((r,j)=>{const b=r.getBoundingClientRect(),dist=Math.abs(ev.clientY-(b.top+b.bottom)/2);if(dist<best){best=dist;target=j}});rows.forEach((r,j)=>r.classList.toggle("target",j===target&&j!==i))};
-        const end=ev=>{handle.removeEventListener("pointermove",move);handle.removeEventListener("pointerup",end);handle.removeEventListener("pointercancel",end);row.classList.remove("dragging");this.root.querySelectorAll(".target").forEach(r=>r.classList.remove("target"));if(ev.type==="pointerup")this.move(i,target)};
+        const move=ev=>{const rows=[...scope.querySelectorAll(".row")];const main=scope===this.root?this.root.querySelector("main"):scope,bounds=main.getBoundingClientRect();if(ev.clientY<bounds.top+45)main.scrollTop-=20;if(ev.clientY>bounds.bottom-45)main.scrollTop+=20;let best=Infinity;rows.forEach((r,j)=>{const b=r.getBoundingClientRect(),dist=Math.abs(ev.clientY-(b.top+b.bottom)/2);if(dist<best){best=dist;target=j}});rows.forEach((r,j)=>r.classList.toggle("target",j===target&&j!==i))};
+        const end=ev=>{handle.removeEventListener("pointermove",move);handle.removeEventListener("pointerup",end);handle.removeEventListener("pointercancel",end);row.classList.remove("dragging");scope.querySelectorAll(".target").forEach(r=>r.classList.remove("target"));if(ev.type==="pointerup")mover(i,target)};
         handle.addEventListener("pointermove",move);handle.addEventListener("pointerup",end);handle.addEventListener("pointercancel",end)
       }
   }
   mark(){this.dirty.add(this.kind);this.error="";this.render()}
   move(from,to){const list=this.kind==="modules"?this.settingDraft.modules.module_order:this.list();if(this._busy||to<0||to>=list.length||from===to)return;const [r]=list.splice(from,1);list.splice(to,0,r);this.mark()}
-  async save(){if(this._busy)return;const kind=this.kind;this._busy=true;this.render();try{const s=await this.ws("records/save",{kind,revision:this.snapshot.revisions[kind],records:this.list()});this.snapshot.records[kind]=s.records[kind];this.snapshot.revisions[kind]=s.revisions[kind];this.draft[kind]=clone(s.records[kind]);this.dirty.delete(kind);this.error=""}catch(e){this.error=e.message||"提交失败"}finally{this._busy=false;this.render()}}
+  async save(){if(this._busy)return;const kind=this.kind;this._busy=true;this.render();try{const s=await this.ws("records/save",{kind,revision:this.snapshot.revisions[kind],records:this.list()});this.applySnapshot(s);this.error=""}catch(e){this.error=e.message||"提交失败"}finally{this._busy=false;this.render()}}
   openEditor(index){
-    this.editIndex=index;this.edit=index>=0?clone(this.list()[index]):{name:"",enabled:true,date:"",...(this.kind==="growth"?{age:true,days:false,weeks:false}:{calendar:"solar",leap:false,remind_days:this.kind==="birthdays"?30:365,...(this.kind==="birthdays"?{show_age:false}:{mode:"elapsed"})})};
+    this.editIndex=index;this.edit=index>=0?clone(this.list()[index]):{name:"",enabled:true,date:"",audience:"none",recipient_ids:[],...(this.kind==="growth"?{age:true,days:false,weeks:false}:{calendar:"solar",leap:false,remind_days:this.kind==="birthdays"?30:365,...(this.kind==="birthdays"?{show_age:false}:{mode:"elapsed"})})};
     const area=this.root.querySelector("#dialogs");area.innerHTML='<dialog id="editor"></dialog><dialog id="picker"></dialog>';this.renderEditor();this.root.querySelector("#editor").showModal()
   }
   renderEditor(){
     const r=this.edit,kind=this.kind,dialog=this.root.querySelector("#editor");
     const check=(key,label)=>'<label class="check"><span>'+label+'</span><input class="toggle" type="checkbox" data-key="'+key+'" '+(r[key]?'checked':'')+'></label>';
     const select=(key,label,opts)=>'<label class="field">'+label+'<select data-key="'+key+'">'+Object.entries(opts).map(([k,v])=>'<option value="'+k+'" '+(r[key]===k?'selected':'')+'>'+v+'</option>').join("")+'</select></label>';
-    dialog.innerHTML='<h2>'+(this.editIndex<0?"添加记录":"编辑记录")+'</h2><form id="edit-form"><div class="fields"><label class="field">名称或昵称<input data-key="name" maxlength="80" required value="'+esc(r.name)+'"></label>'+check("enabled","启用")+(kind==="growth"?"":select("calendar","日期类型",{solar:"公历",lunar:"农历"}))+'<label class="field">日期<button type="button" class="date-button" id="date">'+esc(r.date?(r.calendar==="lunar"?(r.leap?"农历闰月 ":"农历 "):"")+r.date:"选择日期")+''+icon("calendar")+'</button></label>'+(kind==="growth"?check("age","实际年龄")+check("days","出生累计天数")+check("weeks","出生累计周数"):'<label class="field">提前提醒天数<input type="number" min="0" max="365" step="1" required data-key="remind_days" value="'+r.remind_days+'"></label>'+(kind==="birthdays"?check("show_age","生日当天显示年龄"):select("mode","展示方式",MODES)))+'</div><div class="error" id="edit-error" role="alert"></div><div class="footer"><button type="button" id="cancel-edit">取消</button><button type="submit" class="primary" id="confirm-edit">保存</button></div></form>';
-    dialog.querySelectorAll("[data-key]").forEach(el=>{const set=()=>{const k=el.dataset.key;const old=r[k];r[k]=el.type==="checkbox"?el.checked:el.type==="number"?Number(el.value):el.value;if(k==="calendar"&&old!==r[k]){r.date="";r.leap=false;this.renderEditor()}};el.addEventListener(el.tagName==="SELECT"?"change":"input",set)});
+    dialog.innerHTML='<h2>'+(this.editIndex<0?"添加记录":"编辑记录")+'</h2><form id="edit-form"><div class="fields"><label class="field">名称或昵称<input data-key="name" maxlength="80" required value="'+esc(r.name)+'"></label>'+check("enabled","启用")+(kind==="growth"?"":select("calendar","日期类型",{solar:"公历",lunar:"农历"}))+'<label class="field">日期<button type="button" class="date-button" id="date">'+esc(r.date?(r.calendar==="lunar"?(r.leap?"农历闰月 ":"农历 "):"")+r.date:"选择日期")+''+icon("calendar")+'</button></label>'+(kind==="growth"?check("age","实际年龄")+check("days","出生累计天数")+check("weeks","出生累计周数"):'<label class="field">提前提醒天数<input type="number" min="0" max="365" step="1" required data-key="remind_days" value="'+r.remind_days+'"></label>'+(kind==="birthdays"?check("show_age","生日当天显示年龄"):select("mode","展示方式",MODES)))+'<hr>'+select("audience","通知接收范围",{none:"不通知",all:"全部接收人（含未来新增）",selected:"指定接收人"})+(r.audience==="selected"?this.recipients().map(x=>'<label class="check"><span>'+esc(x.name)+'</span><input class="toggle" type="checkbox" data-audience="'+esc(x.id)+'" '+((r.recipient_ids||[]).includes(x.id)?'checked':'')+'></label>').join(""):"")+'</div><div class="error" id="edit-error" role="alert"></div><div class="footer"><button type="button" id="cancel-edit">取消</button><button type="submit" class="primary" id="confirm-edit">保存</button></div></form>';
+    dialog.querySelectorAll("[data-key]").forEach(el=>{const set=()=>{const k=el.dataset.key;const old=r[k];r[k]=el.type==="checkbox"?el.checked:el.type==="number"?Number(el.value):el.value;if(k==="calendar"&&old!==r[k]){r.date="";r.leap=false;this.renderEditor()}else if(k==="audience"&&old!==r[k]){r.recipient_ids=[];this.renderEditor()}};el.addEventListener(el.tagName==="SELECT"?"change":"input",set)});
+    dialog.querySelectorAll("[data-audience]").forEach(el=>el.onchange=()=>{const id=el.dataset.audience;r.recipient_ids=el.checked?[...(r.recipient_ids||[]).filter(x=>x!==id),id]:(r.recipient_ids||[]).filter(x=>x!==id)});
     dialog.querySelector("#date").onclick=()=>this.openPicker();dialog.querySelector("#cancel-edit").onclick=()=>dialog.close();
     dialog.querySelector("#edit-form").onsubmit=async e=>{e.preventDefault();const error=dialog.querySelector("#edit-error");if(!r.date){error.textContent="请选择有效日期";return}const btn=dialog.querySelector("#confirm-edit");btn.disabled=true;try{const value=await this.ws("records/validate",{kind,record:r});if(!dialog.open||!dialog.isConnected)return;if(this.editIndex<0)this.list().push(value);else this.list()[this.editIndex]=value;dialog.close();this.mark()}catch(ex){error.textContent=ex.message||"记录无效";btn.disabled=false}}
   }

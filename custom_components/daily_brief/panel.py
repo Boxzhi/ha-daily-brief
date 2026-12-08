@@ -228,11 +228,26 @@ async def manual_send(hass, connection, msg):
         return
     connection.send_result(msg["id"], result)
 
+@websocket_api.websocket_command({"type":"daily_brief/weather/search",vol.Required("query"):str})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def weather_search(hass,connection,msg):
+    query=msg["query"].strip()
+    if not query or len(query)>80:
+        connection.send_error(msg["id"],"invalid_query","请输入有效地点")
+        return
+    from homeassistant.helpers.aiohttp_client import async_get_clientsession
+    from .weather import request
+    data=await request(async_get_clientsession(hass),"https://geocoding-api.open-meteo.com/v1/search",
+                       {"name":query,"count":8,"language":"zh","format":"json"})
+    connection.send_result(msg["id"],[{k:r.get(k) for k in ("name","admin1","country","latitude","longitude")}
+                                     for r in data.get("results",[]) if isinstance(r,dict)])
+
 async def setup_panel(hass):
     await hass.http.async_register_static_paths([
         StaticPathConfig(ASSET, str(Path(__file__).parent / "frontend" / "records.js"), False)
     ])
-    for handler in (get_records, validate_record, save_records, get_lunar_months, save_settings, save_collection, preview, manual_send):
+    for handler in (get_records, validate_record, save_records, get_lunar_months, save_settings, save_collection, weather_search, preview, manual_send):
         websocket_api.async_register_command(hass, handler)
 
 @callback
