@@ -38,6 +38,8 @@ class BriefRuntime:
             day=self.meta["attempt_day"]
             ledger[self.key(DEFAULT_PROFILE,LEGACY,day)]=self.meta.get("status","delivery_unknown")
             self.meta["migrated_attempt"]=True
+        for record in self.meta["history"]:
+            if record["status"]=="sending": record["status"]="delivery_unknown"
         for key,value in list(ledger.items()):
             if value=="sending": ledger[key]="delivery_unknown"
         if self.status=="sending": self.status="delivery_unknown"
@@ -85,14 +87,15 @@ class BriefRuntime:
         lat=self.hass.config.latitude if loc["use_home"] else loc["latitude"]
         lon=self.hass.config.longitude if loc["use_home"] else loc["longitude"]
         if lat is None or lon is None: return None
-        key=(lat,lon,today.isoformat())
+        need_air=any(p["enabled"] and "alerts" in p["modules"] and "air" in p["weather_fields"] for p in cfg["profiles"])
+        key=(lat,lon,today.isoformat(),need_air)
         now=dt_util.now()
         cached=self.weather_cache.get(key)
         if cached and (now-cached[0]).total_seconds()<cfg.get("weather_cache_minutes",15)*60:
             data=cached[1]
         else:
             try:
-                data=await fetch_weather(self.hass,{**cfg,**loc,"modules":["weather","alerts"],"weather_fields":["air"]},today)
+                data=await fetch_weather(self.hass,{**cfg,**loc,"modules":["weather","alerts"],"weather_fields":["air"] if need_air else []},today)
             except Exception:
                 data=None
             if data:
@@ -173,6 +176,8 @@ class BriefRuntime:
             now=dt_util.now()
             day=now.date().isoformat()
             results=[]
+            if any(r.get("legacy") for r in recipients) and len(recipients)>1:
+                raise HomeAssistantError("Legacy broadcast target cannot be combined with personal recipients")
             self.prune()
             for recipient in recipients:
                 key=self.key(profile["id"],recipient["id"],day)
@@ -194,6 +199,8 @@ class BriefRuntime:
                 ttl=max(1,min(86400,int((deadline-dt_util.now()).total_seconds()))) if automatic and profile["catchup"] else 10800
                 # Record an attempt before external dispatch; never auto-retry ambiguous results.
                 if automatic: self.meta["attempts"][key]="sending"
+                record=dict(profile_id=profile["id"],recipient_id=recipient["id"],time=dt_util.now().isoformat(),automatic=automatic,status="sending")
+                self.meta["history"].append(record)
                 self.changed("sending")
                 await self.store.async_save(self.meta)
                 try:
@@ -205,8 +212,7 @@ class BriefRuntime:
                     status="dispatched"
                     self.meta["last_dispatched"]=dt_util.now().isoformat()
                 if automatic: self.meta["attempts"][key]=status
-                record=dict(profile_id=profile["id"],recipient_id=recipient["id"],time=dt_util.now().isoformat(),automatic=automatic,status=status)
-                self.meta["history"].append(record)
+                record["status"]=status
                 results.append(record)
                 self.changed(status)
                 self.prune()

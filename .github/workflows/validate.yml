@@ -49,15 +49,15 @@ jobs:
         with:
           category: integration
           ignore: brands
-  release_v016:
-    name: Release v0.1.6
+  release_v020:
+    name: Release v0.2.0
     needs: [tests, ui_schema, browser_ui, hassfest, hacs]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     permissions:
       contents: write
     concurrency:
-      group: daily-brief-release-v0.1.6
+      group: daily-brief-release-v0.2.0
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
@@ -72,12 +72,12 @@ jobs:
         run: |
           set -euo pipefail
           version=$(python -c 'import json; print(json.load(open("custom_components/daily_brief/manifest.json"))["version"])')
-          if [[ "$version" != "0.1.6" ]]; then
+          if [[ "$version" != "0.2.0" ]]; then
             echo "Only the target version is eligible for this job."
             exit 0
           fi
-          if gh release view v0.1.6 >/dev/null 2>&1; then
+          if gh release view v0.2.0 >/dev/null 2>&1; then
             echo "Release already exists."
             exit 0
           fi
-          gh release create v0.1.6 --target "$RELEASE_COMMIT" --title "Daily Brief v0.1.6" --notes "Refined configuration center switches, weather groups, record controls and locale-aware calendar. Compact message rendering retains module order and independent switches. Existing notification and scheduling logic unchanged. CI passed; live upgrade verification pending."
+          gh release create v0.2.0 --target "$RELEASE_COMMIT" --title "Daily Brief v0.2.0" --notes "Multi-recipient profiles, individual weather locations, record audiences, isolated scheduling and notification history. CI passed; live upgrade verification pending."

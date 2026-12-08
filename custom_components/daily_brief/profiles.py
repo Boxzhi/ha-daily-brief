@@ -141,6 +141,12 @@ def normalize_collection(kind, values, cfg, has_service):
         raise ValueError("配置标识重复")
     if len({v["name"].casefold() for v in result})!=len(result):
         raise ValueError("名称重复")
+    if kind=="profiles":
+        legacy_ids={r["id"] for r in cfg["recipients"] if r.get("legacy")}
+        for profile in result:
+            selected=set(profile["recipient_ids"])
+            if selected & legacy_ids and selected - legacy_ids:
+                raise ValueError("原群发目标与独立接收人不能同时加入同一方案")
     return result
 
 def collection_changes(kind, result, cfg):

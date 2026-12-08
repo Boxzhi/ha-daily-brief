@@ -40,3 +40,47 @@ def test_unified_panel_commands():
     from custom_components.daily_brief.panel import save_settings, preview, manual_send
     assert [x._ws_command for x in (save_settings,preview,manual_send)]==[
         "daily_brief/settings/save","daily_brief/preview","daily_brief/send"]
+
+def test_profile_panel_api_contract():
+    from custom_components.daily_brief.panel import save_collection, weather_search
+    assert save_collection._ws_command=="daily_brief/collections/save"
+    assert weather_search._ws_command=="daily_brief/weather/search"
+
+def test_runtime_dispatch_isolation():
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, patch
+    from custom_components.daily_brief.runtime import BriefRuntime
+    from custom_components.daily_brief.profiles import migrate
+    from custom_components.daily_brief.const import DEFAULTS
+    async def run():
+        cfg=migrate(DEFAULTS)
+        profile=cfg["profiles"][0]
+        profile["recipient_ids"]=["a","b"]
+        profile["modules"]=["birthdays"]
+        cfg["recipients"]=[dict(id=i,name=i,enabled=True,channel="script",notification_action="script.example",
+              target_field="recipient",target_value=i,event_key_field="event_key",ttl_field="ttl_seconds") for i in ("a","b")]
+        cfg["birthdays"]=[dict(name="Only B",date="2000-01-01",remind_days=365,audience="selected",recipient_ids=["b"]),
+                          dict(name="Only A",date="2000-01-01",remind_days=365,audience="selected",recipient_ids=["a"])]
+        entry=SimpleNamespace(entry_id="test",data={},options=cfg)
+        calls=[]
+        async def invoke(domain,service,data,**kw):
+            calls.append(data)
+            if data["recipient"]=="a": raise RuntimeError("uncertain")
+        hass=SimpleNamespace(services=SimpleNamespace(has_service=lambda *a:True,async_call=invoke))
+        with patch("custom_components.daily_brief.runtime.Store") as storage, patch("custom_components.daily_brief.runtime.async_dispatcher_send"):
+            storage.return_value.async_load=AsyncMock(return_value={})
+            storage.return_value.async_save=AsyncMock()
+            runtime=BriefRuntime(hass,entry)
+            await runtime.load()
+            result=await runtime.send(automatic=True)
+            assert result["status"]=="partial"
+            assert len(calls)==2
+            assert "Only A" in calls[0]["message"] and "Only B" not in calls[0]["message"]
+            assert "Only B" in calls[1]["message"] and "Only A" not in calls[1]["message"]
+            assert calls[0]["event_key"]!=calls[1]["event_key"]
+            assert runtime.meta["history"][0]["status"]=="delivery_unknown"
+            assert runtime.meta["history"][1]["status"]=="dispatched"
+            await runtime.send(automatic=True)
+            assert len(calls)==2
+    asyncio.run(run())
