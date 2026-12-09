@@ -317,3 +317,20 @@ test("recipient schedule and blank title overrides persist without changing defa
   await page.locator(".copy").click();
   await expect(page.locator('[data-c="auto"]')).not.toBeChecked();
 });
+
+
+test("recipient override can be restored and survives temporary deselection",async({page})=>{
+  await page.locator('[data-tab="profiles"]').click();
+  await page.locator(".edit").click();
+  await page.locator('[data-recipient-override="b"] summary').click();
+  await page.locator('[data-override-toggle="b"][data-key="send_time"]').check();
+  await page.locator('[data-override="b"][data-key="send_time"]').fill("08:00");
+  await expect(page.locator('[data-recipient-override="b"] summary')).toContainText("08:00");
+  await page.locator('[data-cmulti="recipient_ids"][data-value="b"]').uncheck();
+  await page.locator('[data-cmulti="recipient_ids"][data-value="b"]').check();
+  const section=page.locator('[data-recipient-override="b"]');
+  if(!await section.evaluate(e=>e.open))await section.locator("summary").click();
+  await expect(section.locator('[data-override="b"][data-key="send_time"]')).toHaveValue("08:00");
+  await section.locator('[data-reset-override="b"]').click();
+  await expect(section.locator('[data-override-toggle="b"][data-key="send_time"]')).not.toBeChecked();
+});

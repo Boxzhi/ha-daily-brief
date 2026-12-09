@@ -33,11 +33,11 @@ def test_independent_windows_and_expiry():
     a,b=effective_profile(p,"a"),effective_profile(p,"b")
     assert due(a,at(7,27),at(7,0)) and not due(b,at(7,27),at(7,0))
     assert due(b,at(8,0),at(7,0))
-    assert due(b,at(9,0),at(7,0)) and not due(b,at(9,1),at(7,0))
+    assert due(b,at(8,59),at(7,0)) and not due(b,at(9,0),at(7,0))
     assert not due(b,at(8,10),at(8,5))
     assert due(b,at(8,0,10),at(8,5))
     assert not due({**b,"catchup":False},at(8,1),at(7,0))
-    assert delivery_deadline(b,at(8,0))==at(9,1)
+    assert delivery_deadline(b,at(8,0))==at(9,0)
     assert delivery_deadline({**b,"valid_minutes":10},at(8,0))==at(8,10)
     assert delivery_deadline({**b,"send_time":"23:59:00","catchup":False},at(23,59))==at(0,0,10)
 
@@ -63,7 +63,7 @@ def test_migration_preserves_default_content():
 
 def test_future_weather_and_stale_minute():
     current=at(20,0)
-    data={"daily":[{"time":at(0,0).isoformat(),"temperature":15,"templow":8,"daytime_probability":90,"nighttime_probability":80},
+    data={"daily":[{"time":at(0,0).isoformat(),"temperature":15,"templow":8,"daytime_probability":90,"nighttime_probability":80,"sunset":at(17,30).isoformat()},
                    {"time":at(0,0,10).isoformat(),"temperature":8,"templow":2,"text":"雨","daytime_probability":95}],
           "hourly":[{"time":at(19,0).isoformat(),"temperature":100,"text":"过期"},{"time":at(21,0).isoformat(),"temperature":8,"text":"雨"},{"time":at(0,0,10).isoformat(),"temperature":4,"text":"晴"}],
           "minutely":{"time":at(19,0).isoformat(),"points":[{"fxTime":at(20,30).isoformat(),"precip":"1"}]}}
@@ -89,3 +89,26 @@ def test_dst_nonexistent_and_fold():
     p={**profile(),"send_time":"02:30:00","catchup_until":"04:00:00"}
     now=datetime(2026,3,8,3,30,tzinfo=tz)
     assert not due(p,now,now.replace(hour=0,minute=0))
+
+
+def test_terminal_attempt_and_exact_deadline():
+    from daily_brief.schedule import terminal_attempt
+    for value in ("cancelled","expired_before_dispatch",None):
+        assert not terminal_attempt(value)
+    for value in ("sending","delivery_unknown","dispatched","skipped_empty"):
+        assert terminal_attempt(value)
+    p=effective_profile(profile(),"b")
+    assert not due(p,at(9,0),at(7,0))
+    assert not due({**p,"catchup":False},at(8,1),at(7,0))
+
+def test_hourly_return_to_previous_condition():
+    from daily_brief.formatter import hourly_line
+    rows=[{"time":at(12+i,0).isoformat(),"temperature":10+i,"text":text} for i,text in enumerate(("晴","晴","雨","晴"))]
+    assert "晴转雨转晴" in hourly_line("未来",rows)
+
+def test_minutely_only_relative_time():
+    now=at(8,0)
+    w=normalize_weather({"data":{"minutely":{"time":now.isoformat(),"points":[{"fxTime":at(8,10).isoformat(),"precip":"0.4"}]}}},now.date(),"异地",now)
+    assert not w["local_time_known"]
+    cfg={**DEFAULTS,"modules":["alerts"],"weather_fields":["minutely"]}
+    assert "约10分钟后" in render(now.date(),w,cfg)

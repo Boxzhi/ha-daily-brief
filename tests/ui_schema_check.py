@@ -82,8 +82,7 @@ def test_runtime_dispatch_isolation():
             assert "Only A" in calls[0]["message"] and "Only B" not in calls[0]["message"]
             assert "Only B" in calls[1]["message"] and "Only A" not in calls[1]["message"]
             assert calls[0]["event_key"]!=calls[1]["event_key"]
-            assert runtime.meta["history"][0]["status"]=="delivery_unknown"
-            assert runtime.meta["history"][1]["status"]=="dispatched"
+            assert {r["recipient_id"]:r["status"] for r in runtime.meta["history"]}=={"a":"delivery_unknown","b":"dispatched"}
             await runtime.send(automatic=True)
             assert len(calls)==2
     asyncio.run(run())
@@ -168,4 +167,83 @@ def test_independent_runtime_schedule_and_snapshot():
             profile["recipient_overrides"]["b"]["send_time"]="07:45:00"
             runtime.sync_schedules(runtime.cfg,clock.return_value)
             assert runtime.meta["schedule_seen"][runtime.key(profile["id"],"b","schedule")]["since"]==clock.return_value.isoformat()
+    asyncio.run(run())
+
+
+def test_slow_task_does_not_block_other_and_cancelled_can_retry():
+    import asyncio
+    from datetime import datetime,timedelta,timezone
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock,patch
+    from custom_components.daily_brief.runtime import BriefRuntime
+    from custom_components.daily_brief.profiles import migrate
+    from custom_components.daily_brief.const import DEFAULTS
+    async def run():
+        cfg=migrate(DEFAULTS)
+        profile=cfg["profiles"][0]
+        profile.update(recipient_ids=["a","b"],modules=["custom"],custom_text="测试")
+        cfg["recipients"]=[dict(id=i,name=i,enabled=True,channel="script",notification_action="script.example",
+            target_field="recipient",target_value=i,event_key_field="event_key",ttl_field="ttl_seconds") for i in ("a","b")]
+        entry=SimpleNamespace(entry_id="test",data={},options=cfg)
+        calls=[]
+        gate=asyncio.Event()
+        b_sent=asyncio.Event()
+        async def invoke(domain,service,data,**kw):
+            calls.append(data["recipient"])
+            if data["recipient"]=="a": await gate.wait()
+            else: b_sent.set()
+        hass=SimpleNamespace(services=SimpleNamespace(has_service=lambda *a:True,async_call=invoke))
+        first=datetime(2026,12,9,7,27,tzinfo=timezone(timedelta(hours=8)))
+        with patch("custom_components.daily_brief.runtime.Store") as storage,patch("custom_components.daily_brief.runtime.async_dispatcher_send"),patch("custom_components.daily_brief.runtime.dt_util.now",return_value=first-timedelta(minutes=1)) as clock:
+            storage.return_value.async_load=AsyncMock(return_value={})
+            storage.return_value.async_save=AsyncMock()
+            runtime=BriefRuntime(hass,entry)
+            await runtime.load()
+            clock.return_value=first
+            running=asyncio.create_task(runtime.tick())
+            try:
+                await asyncio.wait_for(b_sent.wait(),2)
+                assert set(calls)=={"a","b"}
+                await runtime.tick()
+                assert len(calls)==2
+            finally:
+                gate.set()
+                await running
+            key=runtime.key(profile["id"],"b",first.date().isoformat())
+            runtime.meta["attempts"][key]="cancelled"
+            clock.return_value=first+timedelta(minutes=5)
+            await runtime.tick()
+            assert calls.count("b")==2
+    asyncio.run(run())
+
+def test_dispatch_rechecks_clock_and_empty_message_skips():
+    import asyncio
+    from datetime import datetime,timedelta,timezone
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock,patch
+    from custom_components.daily_brief.runtime import BriefRuntime
+    from custom_components.daily_brief.profiles import migrate
+    from custom_components.daily_brief.const import DEFAULTS
+    async def run():
+        cfg=migrate(DEFAULTS)
+        profile=cfg["profiles"][0]
+        profile.update(recipient_ids=["a"],modules=["birthdays"],catchup=False)
+        cfg["recipients"]=[dict(id="a",name="a",enabled=True,channel="script",notification_action="script.example",target_field="recipient",target_value="a")]
+        entry=SimpleNamespace(entry_id="test",data={},options=cfg)
+        hass=SimpleNamespace(services=SimpleNamespace(has_service=lambda *a:True,async_call=AsyncMock()))
+        first=datetime(2026,12,9,7,27,tzinfo=timezone(timedelta(hours=8)))
+        with patch("custom_components.daily_brief.runtime.Store") as storage,patch("custom_components.daily_brief.runtime.async_dispatcher_send"),patch("custom_components.daily_brief.runtime.dt_util.now",return_value=first-timedelta(minutes=1)) as clock:
+            storage.return_value.async_load=AsyncMock(return_value={})
+            storage.return_value.async_save=AsyncMock()
+            runtime=BriefRuntime(hass,entry)
+            await runtime.load()
+            clock.return_value=first+timedelta(minutes=8)
+            await runtime.send(automatic=True,profile_id=profile["id"],recipient_id="a",trigger_at=first)
+            assert not runtime.meta["history"]
+            clock.return_value=first
+            await runtime.tick()
+            assert runtime.meta["history"][-1]["status"]=="skipped_empty"
+            await runtime.tick()
+            assert len(runtime.meta["history"])==1
+            hass.services.async_call.assert_not_awaited()
     asyncio.run(run())
