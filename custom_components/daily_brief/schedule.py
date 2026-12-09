@@ -16,6 +16,7 @@ def custom_text(value):
 
 
 def validity(value):
+    if value is None: return None
     if isinstance(value,bool) or not isinstance(value,int) or not 1<=value<=1440:
         raise ValueError("通知有效期须为1至1440分钟")
     return value
@@ -28,7 +29,7 @@ def migrate_profile(profile):
     if "recipient_overrides" not in profile:
         result["weather_fields"]=list(dict.fromkeys([*profile.get("weather_fields",[]),"official_alerts"]))
     result.setdefault("recipient_overrides",{})
-    result.setdefault("valid_minutes",180)
+    result.setdefault("valid_minutes",None)
     result.setdefault("custom_text","")
     return result
 
@@ -99,4 +100,7 @@ def due(profile,now,active_since):
 def delivery_deadline(profile,now):
     start,end=schedule_window(profile,now)
     midnight=datetime.combine(now.date()+timedelta(days=1),time.min,now.tzinfo)
-    return min(end if profile["catchup"] else start+timedelta(minutes=profile["valid_minutes"]),midnight)
+    duration=profile.get("valid_minutes")
+    if profile["catchup"]:
+        return min(end,now+timedelta(minutes=duration),midnight) if duration is not None else min(end,midnight)
+    return min(start+timedelta(minutes=duration or 180),midnight)

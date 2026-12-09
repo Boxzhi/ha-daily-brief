@@ -68,11 +68,14 @@ def test_runtime_dispatch_isolation():
             calls.append(data)
             if data["recipient"]=="a": raise RuntimeError("uncertain")
         hass=SimpleNamespace(services=SimpleNamespace(has_service=lambda *a:True,async_call=invoke))
-        with patch("custom_components.daily_brief.runtime.Store") as storage, patch("custom_components.daily_brief.runtime.async_dispatcher_send"):
+        from datetime import datetime, timedelta, timezone
+        now=datetime(2026,12,9,7,27,tzinfo=timezone(timedelta(hours=8)))
+        with patch("custom_components.daily_brief.runtime.Store") as storage, patch("custom_components.daily_brief.runtime.async_dispatcher_send"), patch("custom_components.daily_brief.runtime.dt_util.now",return_value=now-timedelta(minutes=1)) as clock:
             storage.return_value.async_load=AsyncMock(return_value={})
             storage.return_value.async_save=AsyncMock()
             runtime=BriefRuntime(hass,entry)
             await runtime.load()
+            clock.return_value=now
             result=await runtime.send(automatic=True)
             assert result["status"]=="partial"
             assert len(calls)==2
@@ -114,3 +117,55 @@ def test_preview_snapshot_recipient_and_config_guards():
     runtime._previews["expired"]=(monotonic()-601,deepcopy(cfg),dt_util.now().date(),deepcopy(brief))
     with pytest.raises(HomeAssistantError):
         runtime.consume_preview("expired",cfg,{"id":"p"},[{"id":"a"}])
+
+
+def test_independent_runtime_schedule_and_snapshot():
+    import asyncio
+    from datetime import datetime,timedelta,timezone
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock,patch
+    from custom_components.daily_brief.runtime import BriefRuntime
+    from custom_components.daily_brief.profiles import migrate
+    from custom_components.daily_brief.const import DEFAULTS
+    from homeassistant.exceptions import HomeAssistantError
+    import pytest
+    async def run():
+        cfg=migrate(DEFAULTS)
+        profile=cfg["profiles"][0]
+        profile.update(recipient_ids=["a","b"],modules=["custom"],custom_text="共用",recipient_overrides={
+            "b":{"send_time":"08:00:00","catchup_until":"10:30:00","title":"","custom_text":"独立"}})
+        cfg["recipients"]=[dict(id=i,name=i,enabled=True,channel="script",notification_action="script.example",
+            target_field="recipient",target_value=i,event_key_field="event_key",ttl_field="ttl_seconds") for i in ("a","b")]
+        entry=SimpleNamespace(entry_id="test",data={},options=cfg)
+        calls=[]
+        async def invoke(domain,service,data,**kw): calls.append(dict(data))
+        hass=SimpleNamespace(services=SimpleNamespace(has_service=lambda *a:True,async_call=invoke))
+        first=datetime(2026,12,9,7,27,tzinfo=timezone(timedelta(hours=8)))
+        with patch("custom_components.daily_brief.runtime.Store") as storage,patch("custom_components.daily_brief.runtime.async_dispatcher_send"),patch("custom_components.daily_brief.runtime.dt_util.now",return_value=first-timedelta(minutes=1)) as clock:
+            storage.return_value.async_load=AsyncMock(return_value={})
+            storage.return_value.async_save=AsyncMock()
+            runtime=BriefRuntime(hass,entry)
+            await runtime.load()
+            clock.return_value=first
+            await runtime.tick()
+            assert [c["recipient"] for c in calls]==["a"]
+            await runtime.tick()
+            assert len(calls)==1
+            clock.return_value=first+timedelta(minutes=33)
+            await runtime.tick()
+            assert [c["recipient"] for c in calls]==["a","b"]
+            assert calls[1]["title"]=="" and calls[1]["message"]=="独立"
+            assert calls[0]["event_key"]!=calls[1]["event_key"]
+            assert calls[1]["ttl_seconds"]>calls[0]["ttl_seconds"]-300
+            preview=await runtime.preview(profile["id"],"b")
+            await runtime.send(profile_id=profile["id"],recipient_id="b",preview_id=preview["preview_id"])
+            assert calls[-1]["message"]==preview["message"]
+            with pytest.raises(HomeAssistantError):
+                await runtime.send(profile_id=profile["id"],recipient_id="b",preview_id=preview["preview_id"])
+            await runtime.tick()
+            assert len(calls)==3
+            # Simulate an edit to a newly elapsed time and reload.
+            profile["recipient_overrides"]["b"]["send_time"]="07:45:00"
+            runtime.sync_schedules(runtime.cfg,clock.return_value)
+            assert runtime.meta["schedule_seen"][runtime.key(profile["id"],"b","schedule")]["since"]==clock.return_value.isoformat()
+    asyncio.run(run())

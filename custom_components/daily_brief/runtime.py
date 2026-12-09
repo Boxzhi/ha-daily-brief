@@ -152,14 +152,16 @@ class BriefRuntime:
     async def preview(self,profile_id=None,recipient_id=None):
         async with self.lock:
             if self.closing: raise HomeAssistantError("集成正在重载")
+            cfg=self.cfg
             result=await self.generate(profile_id,recipient_id)
+            if self.closing or cfg!=self.cfg: raise HomeAssistantError("配置已变更，请重新生成")
             if "messages" not in result and result.get("recipient_id"):
                 now=monotonic()
                 self._previews={k:v for k,v in self._previews.items() if now-v[0]<600}
                 while len(self._previews)>=32:
                     self._previews.pop(next(iter(self._previews)))
                 token=uuid4().hex
-                self._previews[token]=(now,deepcopy(self.cfg),dt_util.now().date(),deepcopy(result))
+                self._previews[token]=(now,deepcopy(cfg),dt_util.now().date(),deepcopy(result))
                 result["preview_id"]=token
             return result
 
@@ -212,7 +214,9 @@ class BriefRuntime:
 
     async def send(self,automatic=False,profile_id=None,recipient_id=None,preview_id=None,trigger_at=None):
         async with self.lock:
-            if self.closing: raise HomeAssistantError("集成正在重载")
+            if self.closing:
+                if automatic: return
+                raise HomeAssistantError("集成正在重载")
             cfg=self.cfg
             profile=profile_for(cfg,profile_id)
             if not profile or not profile["enabled"]:
@@ -225,6 +229,7 @@ class BriefRuntime:
                 return
             prepared=self.consume_preview(preview_id,cfg,profile,recipients) if preview_id and not automatic else None
             now=dt_util.now()
+            if automatic and trigger_at and trigger_at.date()!=now.date(): return
             self.sync_schedules(cfg,now)
             day=now.date().isoformat()
             results=[]
@@ -258,6 +263,7 @@ class BriefRuntime:
                     continue
                 event_key=f"daily_brief|{key}" if automatic else f"daily_brief|manual|{uuid4().hex}"
                 if self.closing or self.cfg!=cfg:
+                    if not automatic: raise HomeAssistantError("配置已变更，请重新生成")
                     break
                 if automatic:
                     fresh_now=dt_util.now()
@@ -268,21 +274,24 @@ class BriefRuntime:
                     if ttl<=0: continue
                     ttl=min(86400,ttl)
                 else:
-                    ttl=effective.get("valid_minutes",180)*60
+                    ttl=(effective.get("valid_minutes") or 180)*60
                 # Record an attempt before external dispatch; never auto-retry ambiguous results.
                 if automatic: self.meta["attempts"][key]="sending"
                 record=dict(profile_id=profile["id"],recipient_id=recipient["id"],time=dt_util.now().isoformat(),automatic=automatic,status="sending",trigger=("catchup" if automatic and (dt_util.now()-schedule_window(effective,now)[0]).total_seconds()>=60 else "automatic" if automatic else "manual"),scheduled_time=effective["send_time"])
                 self.meta["history"].append(record)
                 self.changed("sending")
                 await self.store.async_save(self.meta)
-                try:
-                    await self.deliver(brief,recipient,event_key,ttl)
-                except Exception as exc:
-                    status="delivery_unknown"
-                    _LOGGER.warning("Daily Brief notification action failed (%s)",type(exc).__name__)
+                if self.closing or self.cfg!=cfg:
+                    status="cancelled"
                 else:
-                    status="dispatched"
-                    self.meta["last_dispatched"]=dt_util.now().isoformat()
+                    try:
+                        await self.deliver(brief,recipient,event_key,ttl)
+                    except Exception as exc:
+                        status="delivery_unknown"
+                        _LOGGER.warning("Daily Brief notification action failed (%s)",type(exc).__name__)
+                    else:
+                        status="dispatched"
+                        self.meta["last_dispatched"]=dt_util.now().isoformat()
                 if automatic: self.meta["attempts"][key]=status
                 record["status"]=status
                 results.append(record)
@@ -307,6 +316,7 @@ class BriefRuntime:
             for recipient in targets_for(cfg,profile):
                 effective=effective_profile(profile,recipient["id"])
                 if not effective["auto"] or str(now.weekday()) not in effective["weekdays"]: continue
-                start,end=schedule_window(effective,now)
-                if start<=now<end:
+                key=self.key(profile["id"],recipient["id"],now.date().isoformat())
+                if key in self.meta["attempts"]: continue
+                if due(effective,now,now.replace(hour=0,minute=0,second=0,microsecond=0)):
                     await self.send(automatic=True,profile_id=profile["id"],recipient_id=recipient["id"],trigger_at=now)

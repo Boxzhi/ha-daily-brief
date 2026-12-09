@@ -38,7 +38,7 @@ def normalize_weather(result, today, place, now=None):
     unique={t:row for t,row in future}
     future=list(unique.items())
     air=data.get("air",{})
-    if not any((current,forecast,tomorrow,future,air,data.get("alerts"),data.get("minutely"))):
+    if not any((current,forecast,tomorrow,future,air,"alerts" in data,data.get("minutely"))):
         return None
     return {"source":"qweather","weather_date":day.isoformat(),"place":place,
             "local_time":local_now.isoformat() if local_now else None,
@@ -64,11 +64,13 @@ async def fetch_weather(hass, cfg, today, *, now=None):
         fields = cfg["weather_fields"]
         modules = cfg["modules"]
         parts=[]
-        if set(fields)&{"current","feels_like","humidity","wind","visibility"}: parts.append("current")
-        if set(fields)&{"today","sun","rain","cooling","uv","tomorrow","tomorrow_cooling","tomorrow_rain"}: parts.append("daily")
-        if set(fields)&{"remaining","next24","rain"}: parts.append("hourly")
+        display="weather" in modules
+        reminders=bool(set(modules)&{"alerts","advice"})
+        if (display and set(fields)&{"current","feels_like","humidity","wind"}) or (reminders and "visibility" in fields): parts.append("current")
+        if (display and set(fields)&{"today","sun","tomorrow"}) or (reminders and set(fields)&{"today","rain","cooling","uv","tomorrow_cooling","tomorrow_rain"}): parts.append("daily")
+        if display and set(fields)&{"remaining","next24"}: parts.append("hourly")
         if "alerts" in modules and "official_alerts" in fields: parts.append("alerts")
-        if "air_quality" in fields or "air" in fields and "alerts" in modules: parts.append("air")
+        if ("air_quality" in fields and display) or ("air" in fields and "alerts" in modules): parts.append("air")
         if "minutely" in fields and set(modules)&{"alerts","advice"}: parts.append("minutely")
         if not parts: return None
         response=await client.weather(latitude,longitude,parts=parts)

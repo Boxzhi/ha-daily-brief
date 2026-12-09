@@ -59,7 +59,7 @@ def send_snapshot(hass, connection, msg, entry):
         "notification_entities":sorted(notification_entities,key=lambda r:(r["name"].casefold(),r["entity_id"])),
         "today": dt_util.now().date().isoformat(),
         "settings": views,
-        "profile_defaults":{**section_view("basic",DEFAULTS),**section_view("modules",DEFAULTS),"weather_fields":DEFAULTS["weather_fields"],"custom_text":"","valid_minutes":180,"recipient_overrides":{}},
+        "profile_defaults":{**section_view("basic",DEFAULTS),**section_view("modules",DEFAULTS),"weather_fields":DEFAULTS["weather_fields"],"custom_text":"","valid_minutes":None,"recipient_overrides":{}},
         "settings_revisions": {section: revision(value) for section,value in views.items()},
         "collections": {kind:cfg[kind] for kind in ("recipients","profiles")},
         "config_revision":config_revision(cfg),

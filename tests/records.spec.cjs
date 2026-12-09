@@ -190,7 +190,7 @@ test("unknown action requires explicit routing and modal footer stays visible",a
 test("profile fixed modules toggle and sort",async({page})=>{
   await page.locator('[data-tab="profiles"]').click();
   await page.locator(".edit").click();
-  await expect(page.locator(".module-order .row")).toHaveCount(7);
+  await expect(page.locator(".module-order .row")).toHaveCount(8);
   await page.locator('[data-cmulti="modules"][data-value="weather"]').uncheck();
   await page.locator(".module-order .handle").first().focus();
   await page.keyboard.press("ArrowDown");
@@ -296,4 +296,24 @@ test("recipient deletion persists directly and cancellation does not mutate",asy
   await expect(page.locator(".row")).toHaveCount(1);
   const saved=await page.evaluate(()=>window.calls.filter(x=>x.type==="daily_brief/collections/save").at(-1));
   expect(saved.items.map(x=>x.id)).toEqual(["b"]);
+});
+
+
+test("recipient schedule and blank title overrides persist without changing defaults",async({page})=>{
+  await page.locator('[data-tab="profiles"]').click();
+  await page.locator(".edit").click();
+  await page.locator('[data-recipient-override="b"] summary').click();
+  await page.locator('[data-override-toggle="b"][data-key="send_time"]').check();
+  await page.locator('[data-override="b"][data-key="send_time"]').fill("08:00");
+  await page.locator('[data-override-toggle="b"][data-key="title"]').check();
+  await page.locator('[data-override="b"][data-key="title"]').fill("");
+  await expect(page.locator('[data-c="send_time"]')).toHaveValue("07:27");
+  await page.locator("#collection-form button[type=submit]").click();
+  await page.locator("#save").click();
+  await expect(page.locator("#save")).toBeDisabled();
+  const saved=await page.evaluate(()=>window.calls.filter(x=>x.type==="daily_brief/collections/save").at(-1).items[0]);
+  expect(saved.recipient_overrides.b).toEqual({send_time:"08:00",title:""});
+  expect(saved.send_time).toBe("07:27:00");
+  await page.locator(".copy").click();
+  await expect(page.locator('[data-c="auto"]')).not.toBeChecked();
 });
