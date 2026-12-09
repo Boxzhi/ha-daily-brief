@@ -4,6 +4,7 @@ from homeassistant.core import HomeAssistant, SupportsResponse
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_track_time_change
 from homeassistant.helpers.start import async_at_start
+from homeassistant.helpers.storage import Store
 from .const import DOMAIN, settings
 from .profiles import migrate
 from .runtime import BriefRuntime
@@ -19,6 +20,10 @@ async def async_migrate_entry(hass,entry):
     if entry.version>4:
         return False
     if entry.version<4:
+        backup=Store(hass,1,f"{DOMAIN}.{entry.entry_id}.pre_v030")
+        if await backup.async_load() is None:
+            old_meta=await Store(hass,1,f"{DOMAIN}.{entry.entry_id}").async_load()
+            await backup.async_save({"version":entry.version,"data":dict(entry.data),"options":dict(entry.options),"runtime":old_meta})
         cfg=migrate(settings(entry))
         hass.config_entries.async_update_entry(entry,options=cfg,version=4)
     return True

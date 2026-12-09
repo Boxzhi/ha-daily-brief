@@ -118,7 +118,7 @@ class BriefRuntime:
         lon=self.hass.config.longitude if loc["use_home"] else loc["longitude"]
         if lat is None or lon is None: return None
         return await fetch_weather(self.hass,{**cfg,**loc,"modules":profile["modules"],
-                                               "weather_fields":profile["weather_fields"]},today)
+                                               "weather_fields":profile["weather_fields"]},today,now=dt_util.now())
 
     async def generate_one(self,cfg,profile,recipient):
         today=dt_util.now().date()
@@ -210,7 +210,7 @@ class BriefRuntime:
             raise HomeAssistantError("Notification action is unavailable")
         await self.hass.services.async_call(domain,service,data,target=target,blocking=True)
 
-    async def send(self,automatic=False,profile_id=None,recipient_id=None,preview_id=None):
+    async def send(self,automatic=False,profile_id=None,recipient_id=None,preview_id=None,trigger_at=None):
         async with self.lock:
             if self.closing: raise HomeAssistantError("集成正在重载")
             cfg=self.cfg
@@ -240,7 +240,7 @@ class BriefRuntime:
                 if automatic:
                     record=self.meta["schedule_seen"].get(self.key(profile["id"],recipient["id"],"schedule"),{})
                     since=dt_util.parse_datetime(record.get("since",""))
-                    if not cfg["global_auto"] or not since or not due(effective,dt_util.now(),since): continue
+                    if not cfg["global_auto"] or not since or not due(effective,trigger_at or dt_util.now(),since): continue
                     failure=self.meta["generation_failures"].get(key,{})
                     if failure.get("count",0)>=3 or (failure.get("time") and (dt_util.now()-dt_util.parse_datetime(failure["time"])).total_seconds()<300): continue
                 try:
@@ -261,7 +261,7 @@ class BriefRuntime:
                     break
                 if automatic:
                     fresh_now=dt_util.now()
-                    if fresh_now.date()!=now.date() or not due(effective,fresh_now,since):
+                    if fresh_now.date()!=now.date():
                         continue
                     deadline=delivery_deadline(effective,fresh_now)
                     ttl=int((deadline-fresh_now).total_seconds())
@@ -309,4 +309,4 @@ class BriefRuntime:
                 if not effective["auto"] or str(now.weekday()) not in effective["weekdays"]: continue
                 start,end=schedule_window(effective,now)
                 if start<=now<end:
-                    await self.send(automatic=True,profile_id=profile["id"],recipient_id=recipient["id"])
+                    await self.send(automatic=True,profile_id=profile["id"],recipient_id=recipient["id"],trigger_at=now)

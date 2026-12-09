@@ -17,7 +17,7 @@ from .settings_config import section_view, flag
 from .record_config import RecordValidationError, normalize_record, normalize_records, record_view
 
 PANEL_PATH = "daily-brief-config"
-ASSET = "/daily_brief_assets/records-v029.js"
+ASSET = "/daily_brief_assets/records-v030.js"
 KINDS = ("anniversaries", "birthdays", "growth")
 
 def revision(records):
@@ -59,7 +59,7 @@ def send_snapshot(hass, connection, msg, entry):
         "notification_entities":sorted(notification_entities,key=lambda r:(r["name"].casefold(),r["entity_id"])),
         "today": dt_util.now().date().isoformat(),
         "settings": views,
-        "profile_defaults":{**section_view("basic",DEFAULTS),**section_view("modules",DEFAULTS),"weather_fields":DEFAULTS["weather_fields"]},
+        "profile_defaults":{**section_view("basic",DEFAULTS),**section_view("modules",DEFAULTS),"weather_fields":DEFAULTS["weather_fields"],"custom_text":"","valid_minutes":180,"recipient_overrides":{}},
         "settings_revisions": {section: revision(value) for section,value in views.items()},
         "collections": {kind:cfg[kind] for kind in ("recipients","profiles")},
         "config_revision":config_revision(cfg),
