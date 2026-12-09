@@ -91,3 +91,26 @@ def test_simplified_settings_contract():
     from custom_components.daily_brief.const import DEFAULTS
     assert validate_collection._ws_command=="daily_brief/collections/validate"
     assert set(global_view(migrate(DEFAULTS)))=={"global_auto","history_days","default_profile_id"}
+
+
+def test_preview_snapshot_recipient_and_config_guards():
+    from copy import deepcopy
+    from time import monotonic
+    from types import SimpleNamespace
+    from homeassistant.exceptions import HomeAssistantError
+    from homeassistant.util import dt as dt_util
+    from custom_components.daily_brief.runtime import BriefRuntime
+    import pytest
+    runtime=object.__new__(BriefRuntime)
+    cfg={"profiles":[{"id":"p"}]}
+    brief={"profile_id":"p","recipient_id":"a","title":"每日早报","message":"原始天气","preview_text":"【每日早报】\n\n原始天气"}
+    runtime._previews={"valid":(monotonic(),deepcopy(cfg),dt_util.now().date(),deepcopy(brief))}
+    assert runtime.consume_preview("valid",cfg,{"id":"p"},[{"id":"a"}])==brief
+    with pytest.raises(HomeAssistantError):
+        runtime.consume_preview("valid",cfg,{"id":"p"},[{"id":"a"}])
+    runtime._previews["wrong"]=(monotonic(),deepcopy(cfg),dt_util.now().date(),deepcopy(brief))
+    with pytest.raises(HomeAssistantError):
+        runtime.consume_preview("wrong",cfg,{"id":"p"},[{"id":"b"}])
+    runtime._previews["expired"]=(monotonic()-601,deepcopy(cfg),dt_util.now().date(),deepcopy(brief))
+    with pytest.raises(HomeAssistantError):
+        runtime.consume_preview("expired",cfg,{"id":"p"},[{"id":"a"}])

@@ -38,7 +38,7 @@ test.beforeEach(async ({page})=>{
       if(msg.type.endsWith("/get"))return snapshot();
       if(msg.type==="daily_brief/settings/save"){settings[msg.section]=msg.settings;settings_revisions[msg.section]="2";return snapshot()}
       if(msg.type==="daily_brief/collections/save"){if(msg.kind==="recipients"&&msg.items.some(r=>r.target_value==="bad-target"))throw Error("测试：接收目标无效");collections[msg.kind]=msg.items.map((r,i)=>({...r,id:r.id||"new-"+i}));return snapshot()}
-      if(msg.type==="daily_brief/preview")return {title:"示例早报",message:"示例专属："+msg.recipient_id};
+      if(msg.type==="daily_brief/preview")return {title:"示例早报",message:"示例专属："+msg.recipient_id,preview_text:"【示例早报】\n\n示例专属："+msg.recipient_id,preview_id:"preview-"+msg.recipient_id};
       if(msg.type==="daily_brief/weather/search")return [{name:"示例城区",latitude:28,longitude:116,country:"中国",admin1:"示例省",admin2:"示例市",admin3:"示例城区",administration:"中国 · 示例省 · 示例市",label:"中国 · 示例省 · 示例市 · 示例城区"},{name:"同名城区",latitude:30,longitude:120,country:"中国",administration:"中国 · 其他省 · 其他市",label:"中国 · 其他省 · 其他市 · 同名城区"}];
       if(msg.type==="daily_brief/send"){window.sent++;return {status:"dispatched"}}
       if(msg.type==="daily_brief/collections/validate"){
@@ -214,7 +214,7 @@ test("recipient parameters, differentiated preview and confirmed send",async({pa
   await page.locator('[data-tab="preview"]').click();
   await expect(page.locator(".preview")).toContainText("示例专属：a");
   await expect(page.locator(".preview h2")).toHaveCount(0);
-  await expect(page.locator(".preview")).not.toContainText("示例早报");
+  await expect(page.locator(".preview")).toContainText("【示例早报】");
   await page.locator("#preview-recipient").selectOption("b");
   await expect(page.locator(".preview")).toContainText("示例专属：b");
   page.once("dialog",d=>d.dismiss());
@@ -224,6 +224,7 @@ test("recipient parameters, differentiated preview and confirmed send",async({pa
   await page.locator("#send").click();
   await expect(page.getByRole("status")).toContainText("通知动作已执行");
   expect(await page.evaluate(()=>window.calls.filter(x=>x.type==="daily_brief/send").at(-1).recipient_id)).toBe("b");
+  expect(await page.evaluate(()=>window.calls.filter(x=>x.type==="daily_brief/send").at(-1).preview_id)).toBe("preview-b");
 });
 test("record audience is independent",async({page})=>{
   await page.locator('[data-tab="anniversaries"]').click();

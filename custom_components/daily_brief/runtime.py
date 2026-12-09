@@ -2,6 +2,8 @@
 import asyncio
 from datetime import time, datetime, timedelta
 import logging
+from copy import deepcopy
+from time import monotonic
 from uuid import uuid4
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.storage import Store
@@ -10,6 +12,7 @@ from homeassistant.util import dt as dt_util
 from .notification_catalog import device_route, blocked_action, GENERIC_ACTIONS
 from .const import DOMAIN, settings
 from .formatter import render
+from .notification_format import preview_text
 from .weather import fetch_weather
 from .profiles import migrate, profile_for, targets_for, recipient_config, LEGACY, DEFAULT_PROFILE, LOCATION_MAX_MINUTES
 
@@ -22,6 +25,7 @@ class BriefRuntime:
         self.meta={}
         self.lock=asyncio.Lock()
         self.status="idle"
+        self._previews={}
 
     @property
     def cfg(self): return migrate(settings(self.entry))
@@ -101,7 +105,9 @@ class BriefRuntime:
         self.meta["last_generated"]=dt_util.now().isoformat()
         await self.store.async_save(self.meta)
         async_dispatcher_send(self.hass,self.signal)
-        return dict(title=profile["title"],message=message,recipient_id=recipient["id"],profile_id=profile["id"])
+        brief=dict(title=profile["title"],message=message,recipient_id=recipient["id"],profile_id=profile["id"])
+        brief["preview_text"]=preview_text(brief,recipient)
+        return brief
 
     async def generate(self,profile_id=None,recipient_id=None):
         cfg=self.cfg
@@ -119,7 +125,26 @@ class BriefRuntime:
 
     async def preview(self,profile_id=None,recipient_id=None):
         async with self.lock:
-            return await self.generate(profile_id,recipient_id)
+            result=await self.generate(profile_id,recipient_id)
+            if "messages" not in result and result.get("recipient_id"):
+                now=monotonic()
+                self._previews={k:v for k,v in self._previews.items() if now-v[0]<600}
+                while len(self._previews)>=32:
+                    self._previews.pop(next(iter(self._previews)))
+                token=uuid4().hex
+                self._previews[token]=(now,deepcopy(self.cfg),dt_util.now().date(),deepcopy(result))
+                result["preview_id"]=token
+            return result
+
+    def consume_preview(self,token,cfg,profile,recipients):
+        record=self._previews.pop(token,None)
+        if not record or len(recipients)!=1:
+            raise HomeAssistantError("预览已失效，请重新生成")
+        created,old_cfg,day,brief=record
+        if (monotonic()-created>=600 or day!=dt_util.now().date() or old_cfg!=cfg
+                or brief["profile_id"]!=profile["id"] or brief["recipient_id"]!=recipients[0]["id"]):
+            raise HomeAssistantError("预览已失效，请重新生成")
+        return brief
 
     async def deliver(self,brief,recipient,event_key,ttl):
         channel=recipient["channel"]
@@ -158,7 +183,7 @@ class BriefRuntime:
             raise HomeAssistantError("Notification action is unavailable")
         await self.hass.services.async_call(domain,service,data,target=target,blocking=True)
 
-    async def send(self,automatic=False,profile_id=None,recipient_id=None):
+    async def send(self,automatic=False,profile_id=None,recipient_id=None,preview_id=None):
         async with self.lock:
             cfg=self.cfg
             profile=profile_for(cfg,profile_id)
@@ -170,6 +195,7 @@ class BriefRuntime:
                 self.changed("not_configured")
                 if not automatic: raise HomeAssistantError("Configure an enabled recipient first")
                 return
+            prepared=self.consume_preview(preview_id,cfg,profile,recipients) if preview_id and not automatic else None
             now=dt_util.now()
             day=now.date().isoformat()
             results=[]
@@ -182,7 +208,7 @@ class BriefRuntime:
                 if automatic and (key in self.meta["attempts"] or (profile["id"]==DEFAULT_PROFILE and self.meta.get("attempt_day")==day)):
                     continue
                 try:
-                    brief=await self.generate_one(cfg,profile,recipient)
+                    brief=prepared if prepared is not None else await self.generate_one(cfg,profile,recipient)
                     if not brief["message"]: raise HomeAssistantError("No enabled message content")
                     if not self.hass.services.has_service(*(recipient["notification_action"].split(".",1) if recipient["channel"] in ("script","action") else ("notify","send_message"))):
                         raise HomeAssistantError("Notification action is unavailable")

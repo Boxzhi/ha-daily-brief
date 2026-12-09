@@ -17,7 +17,7 @@ from .settings_config import section_view, flag
 from .record_config import RecordValidationError, normalize_record, normalize_records, record_view
 
 PANEL_PATH = "daily-brief-config"
-ASSET = "/daily_brief_assets/records-v025.js"
+ASSET = "/daily_brief_assets/records-v028.js"
 KINDS = ("anniversaries", "birthdays", "growth")
 
 def revision(records):
@@ -245,7 +245,7 @@ async def preview(hass, connection, msg):
         return
     connection.send_result(msg["id"], result)
 
-@websocket_api.websocket_command({"type": "daily_brief/send", vol.Required("confirmed"): bool,vol.Optional("profile_id"):str,vol.Optional("recipient_id"):str})
+@websocket_api.websocket_command({"type": "daily_brief/send", vol.Required("confirmed"): bool,vol.Optional("profile_id"):str,vol.Optional("recipient_id"):str,vol.Optional("preview_id"):str})
 @websocket_api.require_admin
 @websocket_api.async_response
 async def manual_send(hass, connection, msg):
@@ -258,9 +258,9 @@ async def manual_send(hass, connection, msg):
         connection.send_error(msg["id"], "not_loaded", "Daily Brief 尚未加载")
         return
     try:
-        result=await runtime.send(profile_id=msg.get("profile_id"),recipient_id=msg.get("recipient_id"))
+        result=await runtime.send(profile_id=msg.get("profile_id"),recipient_id=msg.get("recipient_id"),preview_id=msg.get("preview_id"))
     except Exception:
-        connection.send_error(msg["id"], "send_failed", "发送失败或结果不确定，请先核实接收端")
+        connection.send_error(msg["id"], "send_failed", "发送失败或预览已失效，请先核实接收端，再重新生成")
         return
     connection.send_result(msg["id"], result)
 
