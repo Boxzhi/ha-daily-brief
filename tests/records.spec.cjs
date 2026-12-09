@@ -225,6 +225,9 @@ test("recipient parameters, differentiated preview and confirmed send",async({pa
   await expect(page.getByRole("status")).toContainText("通知动作已执行");
   expect(await page.evaluate(()=>window.calls.filter(x=>x.type==="daily_brief/send").at(-1).recipient_id)).toBe("b");
   expect(await page.evaluate(()=>window.calls.filter(x=>x.type==="daily_brief/send").at(-1).preview_id)).toBe("preview-b");
+  await expect(page.locator("#send")).toBeDisabled();
+  await page.locator("#generate").click();
+  await expect(page.locator("#send")).toBeEnabled();
 });
 test("record audience is independent",async({page})=>{
   await page.locator('[data-tab="anniversaries"]').click();
