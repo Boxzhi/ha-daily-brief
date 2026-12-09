@@ -2,7 +2,7 @@
 const KINDS={anniversaries:"纪念日管理",birthdays:"生日管理",growth:"成长记录"};
 const SECTIONS={basic:"基础设置",...KINDS,recipients:"通知接收人管理",profiles:"通知方案管理",preview:"消息预览",history:"通知记录"};
 const GROUPS=[["基础配置",["basic","recipients"]],["个人记录",["anniversaries","birthdays","growth"]],["通知配置",["profiles","preview"]],["运行管理",["history"]]];
-const MODULES={date:"日期及星期",weather:"天气信息",alerts:"天气异常提醒",advice:"生活建议",anniversaries:"纪念日",birthdays:"生日提醒",growth:"成长记录"};
+const MODULES={date:"日期及星期",weather:"天气信息",alerts:"天气异常提醒",advice:"生活建议",anniversaries:"纪念日",birthdays:"生日提醒",growth:"成长记录",custom:"自定义内容"};
 function firstWeekday(locale){
   const weekdays=["sunday","monday","tuesday","wednesday","thursday","friday","saturday"];
   const explicit=weekdays.indexOf(locale?.first_weekday);
@@ -17,7 +17,7 @@ function firstWeekday(locale){
   }catch(e){/* default to Monday if locale unavailable */}
   return 1;
 }
-const WEATHER={current:"当前天气",today:"今日预报",feels_like:"体感温度",humidity:"湿度",wind:"风向风力",rain:"降雨提醒",cooling:"降温提醒",air:"PM2.5异常",uv:"紫外线异常",visibility:"能见度异常",sun:"日出日落"};
+const WEATHER={current:"当前天气",today:"今日预报",feels_like:"体感温度",humidity:"湿度",wind:"风向风力",rain:"降雨提醒",cooling:"降温提醒",air:"PM2.5异常",uv:"紫外线异常",visibility:"能见度异常",sun:"日出日落",remaining:"今日剩余天气",tomorrow:"明日天气",next24:"未来24小时内天气",air_quality:"空气质量",official_alerts:"官方气象预警",minutely:"未来两小时降水",tomorrow_cooling:"明日明显降温",tomorrow_rain:"明日降水提醒"};
 const icons={back:"arrow-left",next:"chevron-right",prev:"chevron-left",first:"chevron-double-left",last:"chevron-double-right",drag:"drag-horizontal-variant",edit:"pencil-outline",delete:"trash-can-outline",plus:"plus",close:"close",calendar:"calendar",search:"magnify",basic:"cog-outline",weather:"weather-partly-cloudy",anniversaries:"heart-outline",birthdays:"cake-variant-outline",growth:"baby-face-outline",recipients:"account-multiple-outline",profiles:"bell-outline",history:"history",preview:"message-text-outline"};
 const icon=name=>'<ha-icon icon="mdi:'+icons[name]+'" aria-hidden="true"></ha-icon>';
 
@@ -105,7 +105,7 @@ class DailyBriefRecords extends HTMLElement{
   audienceText(r){return r.audience==="all"?"全部接收人":r.audience==="selected"&&r.recipient_ids?.length?r.recipient_ids.map(i=>this.nameOf(i)).join("、"):"不通知"}
   collectionMarkup(){
     const k=this.kind,list=this.collections[k]||[];
-    return '<div class="list">'+list.map((r,i)=>'<div class="row" data-index="'+i+'"><div class="item"><b>'+esc(r.name)+'</b><small>'+esc(k==="recipients"?(r.legacy?"旧版群发目标 · ":"")+(r.channel==="entity"?(r.notify_entities||[]).join("、"):r.notification_action||"未配置"):""+String(r.send_time).slice(0,5)+" · "+r.recipient_ids.map(x=>this.nameOf(x)).join("、"))+'</small><small>'+esc(r.enabled?"":"已停用")+'</small></div><button class="icon edit" aria-label="编辑">'+icon("edit")+'</button>'+(k==="profiles"?'<button class="icon copy" aria-label="复制">'+icon("plus")+'</button>':'')+'<button class="icon delete" aria-label="删除">'+icon("delete")+'</button></div>').join("")+'</div>'+(!list.length?'<p class="muted">暂无记录</p>':'')+'<button id="add" '+(this._busy?'disabled':'')+'>'+icon("plus")+' 添加</button>'+(k==="recipients"?"":this.footerMarkup())
+    return '<div class="list">'+list.map((r,i)=>'<div class="row" data-index="'+i+'"><div class="item"><b>'+esc(r.name)+'</b><small>'+esc(k==="recipients"?(r.legacy?"旧版群发目标 · ":"")+(r.channel==="entity"?(r.notify_entities||[]).join("、"):r.notification_action||"未配置"):r.recipient_ids.map(x=>this.nameOf(x)+" "+String(r.recipient_overrides?.[x]?.send_time??r.send_time).slice(0,5)+(r.auto===false||r.recipient_overrides?.[x]?.auto===false?"（手动）":"")).join(" · "))+'</small><small>'+esc(r.enabled?"":"已停用")+'</small></div><button class="icon edit" aria-label="编辑">'+icon("edit")+'</button>'+(k==="profiles"?'<button class="icon copy" aria-label="复制">'+icon("plus")+'</button>':'')+'<button class="icon delete" aria-label="删除">'+icon("delete")+'</button></div>').join("")+'</div>'+(!list.length?'<p class="muted">暂无记录</p>':'')+'<button id="add" '+(this._busy?'disabled':'')+'>'+icon("plus")+' 添加</button>'+(k==="recipients"?"":this.footerMarkup())
   }
   bindCollection(){
     const k=this.kind,list=this.collections[k];
@@ -118,7 +118,7 @@ class DailyBriefRecords extends HTMLElement{
       const i=Number(row.dataset.index);
       row.querySelector(".edit").onclick=()=>{if(!this._busy)this.openCollectionEditor(i)};
       row.querySelector(".delete").onclick=()=>{if(this._busy)return;if(confirm(k==="recipients"?"删除后会清理关联通知方案及个人记录的接收范围，确定删除？":"确定删除通知方案？")){if(k==="recipients")this.deleteRecipient(i);else{list.splice(i,1);this.mark()}}};
-      const copy=row.querySelector(".copy");if(copy)copy.onclick=()=>this.openCollectionEditor(-1,{...clone(list[i]),id:"",name:list[i].name+" 副本"});
+      const copy=row.querySelector(".copy");if(copy)copy.onclick=()=>this.openCollectionEditor(-1,{...clone(list[i]),id:"",name:list[i].name+" 副本",auto:false});
     })
   }
   async deleteRecipient(index){
@@ -134,8 +134,10 @@ class DailyBriefRecords extends HTMLElement{
   }
   openCollectionEditor(index,copy){
     const k=this.kind;
-    const defaults=k==="recipients"?{name:"",enabled:true,location_mode:"home",fallback_mode:"home",fallback_place:"",place_label:"",fallback_place_label:"",location_entity:"",latitude:null,longitude:null,place:"",channel:"script",notification_action:"",notify_entities:[],include_title:true,message_field:"message",title_field:"title",notification_data:{},target_field:"",target_value:"",event_key_field:"",ttl_field:"",dedicated:false}:{...clone(this.snapshot.profile_defaults||{title:"每日早报",send_time:"07:27:00",weekdays:["0","1","2","3","4","5","6"],catchup:true,catchup_until:"10:00:00"}),name:"",enabled:true,auto:true,recipient_ids:[],modules:Object.keys(MODULES),module_order:Object.keys(MODULES),weather_fields:Object.keys(WEATHER).filter(x=>x!=="sun")};
+    const defaults=k==="recipients"?{name:"",enabled:true,location_mode:"home",fallback_mode:"home",fallback_place:"",place_label:"",fallback_place_label:"",location_entity:"",latitude:null,longitude:null,place:"",channel:"script",notification_action:"",notify_entities:[],include_title:true,message_field:"message",title_field:"title",notification_data:{},target_field:"",target_value:"",event_key_field:"",ttl_field:"",dedicated:false}:{...clone(this.snapshot.profile_defaults||{title:"每日早报",send_time:"07:27:00",weekdays:["0","1","2","3","4","5","6"],catchup:true,catchup_until:"10:00:00"}),name:"",enabled:true,auto:false,recipient_ids:[],modules:Object.keys(MODULES).filter(x=>x!=="custom"),module_order:Object.keys(MODULES),weather_fields:this.snapshot.profile_defaults?.weather_fields||["current","today","feels_like","humidity","wind","rain","cooling","air","uv","visibility","official_alerts"],recipient_overrides:{},custom_text:"",valid_minutes:180};
     this.collectionIndex=index;this.collectionEdit=copy||(index>=0?clone(this.collections[k][index]):defaults);
+    this.overrideOpen=new Set();
+    if(k==="profiles"){const r=this.collectionEdit;r.recipient_overrides??={};r.custom_text??="";r.valid_minutes??=180;r.module_order=[...new Set([...r.module_order,...Object.keys(MODULES)])]}
     this.collectionExtra=JSON.stringify(this.collectionEdit.notification_data||{},null,2);this.collectionAdvanced=false;this.manualTarget=false;this.manualRoute=false;this.manualAction="";
     this.root.querySelector("#dialogs").innerHTML='<dialog id="collection-editor"></dialog>';
     this.renderCollectionEditor();this.root.querySelector("#collection-editor").showModal();
@@ -277,6 +279,50 @@ class DailyBriefRecords extends HTMLElement{
     if(f.level&&(f.level.default==="normal"||(f.level.selector?.select?.options||[]).some(x=>x==="normal"||x?.value==="normal"))){r.notification_data.level="normal";this.collectionExtra=JSON.stringify(r.notification_data,null,2)}
     if(!known||!find(["message","text","body","content"]))this.collectionAdvanced=true;
   }
+  overrideMarkup(r){
+    const schedule=[["auto","自动推送","bool"],["send_time","推送时间","time"],["weekdays","推送星期","days"],["catchup","错过后补发","bool"],["catchup_until","最晚补发时间","time"],["valid_minutes","通知有效期（分钟）","number"]];
+    const fields=[["title","消息标题（可留空）","text"],["modules","消息模块及顺序","modules"],["weather_fields","天气字段","weather"],["custom_text","自定义文字","textarea"]];
+    const field=(id,o,key,label,type)=>{
+      const own=Object.prototype.hasOwnProperty.call(o,key),v=own?o[key]:r[key],attrs=' data-override="'+esc(id)+'" data-key="'+key+'"';
+      let control="";
+      if(own){
+        if(type==="bool")control='<label class="switch-line"><span>启用</span><input class="toggle" type="checkbox"'+attrs+' '+(v?'checked':'')+'></label>';
+        else if(type==="days")control='<div class="week">'+["一","二","三","四","五","六","日"].map((day,i)=>'<label><input type="checkbox"'+attrs+' data-choice="'+i+'" '+(v.includes(String(i))?'checked':'')+'><span>'+day+'</span></label>').join("")+'</div>';
+        else if(type==="weather")control=Object.entries(WEATHER).map(([k,name])=>'<label class="switch-line"><span>'+esc(name)+'</span><input class="toggle" type="checkbox"'+attrs+' data-choice="'+k+'" '+(v.includes(k)?'checked':'')+'></label>').join("");
+        else if(type==="modules")control='<div class="list override-module-order" data-owner="'+esc(id)+'">'+(o.module_order||r.module_order).map((k,i)=>'<div class="row" data-index="'+i+'"><button type="button" class="handle" aria-label="拖动排序，或按上下箭头">'+icon("drag")+'</button><div class="item">'+esc(MODULES[k])+'</div><input class="toggle" type="checkbox"'+attrs+' data-choice="'+k+'" '+(v.includes(k)?'checked':'')+'></div>').join("")+'</div>';
+        else if(type==="textarea")control='<textarea rows="3"'+attrs+' maxlength="2000">'+esc(v)+'</textarea>';
+        else control='<input type="'+type+'"'+attrs+(type==="number"?' min="1" max="1440" step="1"':'')+' value="'+esc(type==="time"?String(v).slice(0,5):v)+'">';
+      }
+      return '<label class="switch-line"><span>'+label+'</span><span class="muted">'+(own?"独立":"继承")+'</span><input type="checkbox" class="toggle" data-override-toggle="'+esc(id)+'" data-key="'+key+'" '+(own?'checked':'')+'></label>'+control;
+    };
+    return r.recipient_ids.map(id=>{
+      const o=r.recipient_overrides[id]||{},time=o.send_time??r.send_time;
+      return '<details data-recipient-override="'+esc(id)+'" '+(this.overrideOpen.has(id)?'open':'')+'><summary>'+esc(this.nameOf(id))+' · '+esc(String(time).slice(0,5))+(Object.keys(o).length?' · 独立配置':'')+'</summary><div class="fields advanced-fields">'+[...schedule,...fields].map(x=>field(id,o,...x)).join("")+'</div></details>';
+    }).join("");
+  }
+  bindOverrides(d,r){
+    d.querySelectorAll("[data-recipient-override]").forEach(el=>el.ontoggle=()=>{if(el.open)this.overrideOpen.add(el.dataset.recipientOverride);else this.overrideOpen.delete(el.dataset.recipientOverride)});
+    d.querySelectorAll("[data-override-toggle]").forEach(el=>el.onchange=()=>{
+      const id=el.dataset.overrideToggle,key=el.dataset.key,o=r.recipient_overrides[id]??={};
+      if(el.checked){o[key]=clone(r[key]);if(key==="modules")o.module_order=clone(r.module_order)}
+      else{delete o[key];if(key==="modules")delete o.module_order}
+      if(!Object.keys(o).length)delete r.recipient_overrides[id];
+      this.overrideOpen.add(id);this.renderCollectionEditor();
+    });
+    d.querySelectorAll("[data-override]").forEach(el=>{
+      const key=el.dataset.key,id=el.dataset.override,choice=el.dataset.choice;
+      el.addEventListener(el.type==="checkbox"?"change":"input",()=>{
+        const o=r.recipient_overrides[id];
+        if(choice!==undefined){const list=o[key]||[];o[key]=el.checked?[...list.filter(x=>x!==choice),choice]:list.filter(x=>x!==choice)}
+        else o[key]=el.type==="checkbox"?el.checked:el.type==="number"?(el.value===""?null:Number(el.value)):el.value;
+      });
+    });
+    d.querySelectorAll(".override-module-order").forEach(list=>list.querySelectorAll(".row").forEach(row=>this.bindDrag(row,Number(row.dataset.index),d.querySelector(".dialog-scroll"),(a,b)=>{
+      const order=r.recipient_overrides[list.dataset.owner].module_order;
+      if(a===b||b<0||b>=order.length)return;
+      const [v]=order.splice(a,1);order.splice(b,0,v);this.renderCollectionEditor();
+    })));
+  }
   renderCollectionEditor(){
     const r=this.collectionEdit,k=this.kind,d=this.root.querySelector("#collection-editor");const scroll=d.querySelector('.dialog-scroll')?.scrollTop||0;
     const input=(key,label,type="text")=>'<label class="field">'+label+'<input data-c="'+key+'" type="'+type+'" '+(type==="number"?'step="any"':'')+' value="'+esc(type==="time"?String(r[key]||"").slice(0,5):r[key])+'"></label>';
@@ -324,7 +370,7 @@ class DailyBriefRecords extends HTMLElement{
       if(r.channel!=="none"&&(r.notification_action||r.channel==="entity"))advanced+='<label class="field">附加参数（JSON 对象）<textarea id="collection-extra" rows="3" spellcheck="false">'+esc(this.collectionExtra)+'</textarea></label>';
       if(advanced)body+='<details id="advanced-settings" '+(this.collectionAdvanced?'open':'')+'><summary>高级设置</summary><div class="fields advanced-fields">'+advanced+'</div></details>';
     }else{
-      body+=input("title","消息标题（可留空）")+check("auto","自动推送")+input("send_time","推送时间","time")+'<div class="week">'+["一","二","三","四","五","六","日"].map((x,i)=>'<label><input type="checkbox" data-cmulti="weekdays" data-value="'+i+'" '+(r.weekdays.includes(String(i))?'checked':'')+'><span>'+x+'</span></label>').join("")+'</div>'+check("catchup","错过后补发")+(r.catchup?input("catchup_until","最晚补发时间","time"):"")+'<div class="group-title">通知接收人</div>'+multi("recipient_ids",Object.fromEntries(this.recipients().map(x=>[x.id,x.name+(x.enabled?"":"（已停用）")])))+'<div class="group-title">消息模块（拖动排序）</div><div class="list module-order">'+r.module_order.map((v,i)=>'<div class="row" data-index="'+i+'"><button type="button" class="handle" aria-label="拖动排序，或按上下箭头">'+icon("drag")+'</button><div class="item">'+esc(MODULES[v])+'</div><input class="toggle" aria-label="'+esc(MODULES[v])+'" type="checkbox" data-cmulti="modules" data-value="'+v+'" '+(r.modules.includes(v)?'checked':'')+'></div>').join("")+'</div><div class="group-title">天气信息</div>'+multi("weather_fields",Object.fromEntries(Object.entries(WEATHER).filter(([v])=>["current","today","feels_like","humidity","wind","sun"].includes(v))))+'<div class="group-title">异常提醒</div>'+multi("weather_fields",Object.fromEntries(Object.entries(WEATHER).filter(([v])=>["rain","cooling","air","uv","visibility"].includes(v))))
+      body+=input("title","消息标题（可留空）")+check("auto","自动推送")+input("send_time","默认推送时间","time")+'<div class="week">'+["一","二","三","四","五","六","日"].map((x,i)=>'<label><input type="checkbox" data-cmulti="weekdays" data-value="'+i+'" '+(r.weekdays.includes(String(i))?'checked':'')+'><span>'+x+'</span></label>').join("")+'</div>'+check("catchup","错过后补发")+(r.catchup?input("catchup_until","最晚补发时间","time"):input("valid_minutes","通知有效期（分钟）","number"))+'<div class="group-title">通知接收人</div>'+multi("recipient_ids",Object.fromEntries(this.recipients().map(x=>[x.id,x.name+(x.enabled?"":"（已停用）")])) )+this.overrideMarkup(r)+'<div class="group-title">消息模块（拖动排序）</div><div class="list module-order">'+r.module_order.map((v,i)=>'<div class="row" data-index="'+i+'"><button type="button" class="handle" aria-label="拖动排序，或按上下箭头">'+icon("drag")+'</button><div class="item">'+esc(MODULES[v])+'</div><input class="toggle" aria-label="'+esc(MODULES[v])+'" type="checkbox" data-cmulti="modules" data-value="'+v+'" '+(r.modules.includes(v)?'checked':'')+'></div>').join("")+'</div><div class="group-title">天气信息</div>'+multi("weather_fields",Object.fromEntries(Object.entries(WEATHER).filter(([v])=>["current","today","feels_like","humidity","wind","sun","remaining","tomorrow","next24","air_quality"].includes(v))))+'<div class="group-title">异常提醒</div>'+multi("weather_fields",Object.fromEntries(Object.entries(WEATHER).filter(([v])=>["rain","cooling","air","uv","visibility","official_alerts","minutely","tomorrow_cooling","tomorrow_rain"].includes(v))))+'<label class="field">自定义内容<textarea data-c="custom_text" rows="4" maxlength="2000">'+esc(r.custom_text)+'</textarea></label>'
     }
     d.innerHTML='<h2>'+(this.collectionIndex<0?"添加":"编辑")+(k==="recipients"?"接收人":"通知方案")+'</h2><form id="collection-form"><div class="dialog-scroll"><div class="fields">'+body+'</div></div><div class="error" id="collection-error" role="alert"></div><div class="footer"><button type="button" id="collection-cancel">取消</button><button type="submit" class="primary">保存</button></div></form>';
     d.querySelector(".dialog-scroll").scrollTop=scroll;
@@ -339,7 +385,8 @@ class DailyBriefRecords extends HTMLElement{
       if(["latitude","longitude"].includes(key)&&previous!==r[key]){if(r.location_mode==="entity")r.fallback_place_label="";else r.place_label="";const q=d.querySelector("#place-query");if(q)q.value=""}
       if(["location_mode","fallback_mode","catchup"].includes(key))this.renderCollectionEditor();
     });if(key==="target_field")el.onchange=()=>{if(r.target_field)r.dedicated=false;this.manualTarget=false;this.renderCollectionEditor()}});
-    d.querySelectorAll("[data-cmulti]").forEach(el=>el.onchange=()=>{const key=el.dataset.cmulti,v=el.dataset.value,list=r[key]||[];r[key]=el.checked?[...list.filter(x=>x!==v),v]:list.filter(x=>x!==v)});
+    d.querySelectorAll("[data-cmulti]").forEach(el=>el.onchange=()=>{const key=el.dataset.cmulti,v=el.dataset.value,list=r[key]||[];r[key]=el.checked?[...list.filter(x=>x!==v),v]:list.filter(x=>x!==v);if(key==="recipient_ids"){if(!el.checked)delete r.recipient_overrides[v];this.renderCollectionEditor()}});
+    if(k==="profiles")this.bindOverrides(d,r);
     const extra=d.querySelector("#collection-extra");if(extra)extra.oninput=()=>{this.collectionExtra=extra.value};
     this.bindSearch(d,r,()=>this.renderCollectionEditor());
     d.querySelectorAll(".module-order .row").forEach(row=>this.bindDrag(row,Number(row.dataset.index),d.querySelector(".dialog-scroll"),(a,b)=>{if(a===b||b<0||b>=r.module_order.length)return;const [v]=r.module_order.splice(a,1);r.module_order.splice(b,0,v);this.renderCollectionEditor()}));
@@ -387,11 +434,11 @@ class DailyBriefRecords extends HTMLElement{
   historyMarkup(){
     const profiles=Object.fromEntries(this.profiles().map(p=>[p.id,p.name]));
     const opts=(list,current)=>'<option value="">全部</option>'+list.map(x=>'<option value="'+esc(x.id)+'" '+(x.id===current?'selected':'')+'>'+esc(x.name)+'</option>').join("");
-    const rows=(this.snapshot.history||[]).filter(x=>(!this.historyProfile||x.profile_id===this.historyProfile)&&(!this.historyRecipient||x.recipient_id===this.historyRecipient));
+    const rows=(this.snapshot.history||[]).filter(x=>(!this.historyProfile||x.profile_id===this.historyProfile)&&(!this.historyRecipient||x.recipient_id===this.historyRecipient)&&(!this.historyDate||String(x.time).slice(0,10)===this.historyDate));
     const labels={dispatched:"已提交",delivery_unknown:"结果不确定",generation_failed:"生成失败",sending:"正在发送"};
-    return '<div class="fields"><label class="field">通知方案<select id="history-profile">'+opts(this.profiles(),this.historyProfile)+'</select></label><label class="field">接收人<select id="history-recipient">'+opts(this.recipients(),this.historyRecipient)+'</select></label></div><button id="refresh-history">刷新</button><div class="list">'+rows.map(x=>'<div class="row"><div class="item"><b>'+esc(this.nameOf(x.recipient_id))+'</b><small>'+esc(profiles[x.profile_id]||"已删除方案")+' · '+esc(new Date(x.time).toLocaleString())+'</small><small>'+esc(x.automatic?"自动推送":"手动发送")+'</small></div><span>'+esc(labels[x.status]||x.status)+'</span></div>').join("")+'</div>'+(!rows.length?'<p class="muted">暂无通知记录</p>':'')
+    return '<div class="fields"><label class="field">通知方案<select id="history-profile">'+opts(this.profiles(),this.historyProfile)+'</select></label><label class="field">接收人<select id="history-recipient">'+opts(this.recipients(),this.historyRecipient)+'</select></label></div><label class="field">发送日期<input id="history-date" type="date" value="'+esc(this.historyDate||"")+'"></label><button id="refresh-history">刷新</button><div class="list">'+rows.map(x=>'<div class="row"><div class="item"><b>'+esc(this.nameOf(x.recipient_id))+'</b><small>'+esc(profiles[x.profile_id]||"已删除方案")+' · '+esc(new Date(x.time).toLocaleString())+'</small><small>'+esc(x.trigger==="catchup"?"补发":x.automatic?"自动推送":"手动发送")+'</small></div><span>'+esc(labels[x.status]||x.status)+'</span></div>').join("")+'</div>'+(!rows.length?'<p class="muted">暂无通知记录</p>':'')
   }
-  bindHistory(){this.root.querySelector("#history-profile").onchange=e=>{this.historyProfile=e.target.value;this.render()};this.root.querySelector("#history-recipient").onchange=e=>{this.historyRecipient=e.target.value;this.render()};this.root.querySelector("#refresh-history").onclick=()=>this.refreshHistory()}
+  bindHistory(){this.root.querySelector("#history-date").onchange=e=>{this.historyDate=e.target.value;this.render()};this.root.querySelector("#history-profile").onchange=e=>{this.historyProfile=e.target.value;this.render()};this.root.querySelector("#history-recipient").onchange=e=>{this.historyRecipient=e.target.value;this.render()};this.root.querySelector("#refresh-history").onclick=()=>this.refreshHistory()}
   async refreshHistory(){try{const s=await this.ws("records/get");this.applySnapshot(s);this.render()}catch(e){this.error=e.message||"读取失败";this.render()}}
   listMarkup(){return '<div class="list">'+this.list().map((r,i)=>'<div class="row" data-index="'+i+'">'+(this.list().length>1?'<button class="handle" aria-label="拖动排序，或按上下箭头" title="拖动排序">'+icon("drag")+'</button>':'')+'<div class="item"><b>'+esc(r.name)+'</b><small>'+esc((r.calendar==="lunar"?"农历 "+(r.leap?"闰 ":""):"")+r.date+(r.enabled===false?" · 已停用":""))+'</small><small>通知：'+esc(this.audienceText(r))+'</small></div><button class="icon edit" aria-label="编辑">'+icon("edit")+'</button><button class="icon delete" aria-label="删除">'+icon("delete")+'</button></div>').join("")+'</div>'+(!this.list().length?'<p class="muted">暂无记录</p>':'')+'<button id="add">'+icon("plus")+' 添加</button>'+this.footerMarkup()}
   bindList(){
