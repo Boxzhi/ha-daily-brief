@@ -85,7 +85,7 @@ def normalize_section(section, data, has_service=None):
         order = members(data,"module_order",MODULES)
         enabled = members(data,"modules",MODULES)
         if set(order) != set(MODULES):
-            raise ValueError("必须保留全部七个模块")
+            raise ValueError("必须保留全部消息模块")
         return dict(module_order=order, modules=[k for k in order if k in enabled])
     channel = data.get("channel")
     if channel not in ("none","entity","action","script"):

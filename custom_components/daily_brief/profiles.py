@@ -3,6 +3,7 @@ from copy import deepcopy
 from uuid import uuid4
 from .const import MODULES, WEATHER_FIELDS
 from .settings_config import section_view, normalize_section, flag, text, members, coordinate
+from .schedule import migrate_profile, effective_profile, normalize_content, normalize_overrides, validity
 
 KINDS = ("anniversaries", "birthdays", "growth")
 WEATHER_CACHE_MINUTES = 15
@@ -28,6 +29,7 @@ def migrate_locations(cfg):
                     r["latitude"], r["longitude"] = cfg.get("latitude"), cfg.get("longitude")
     for key in ("use_home","latitude","longitude","place","weather_cache_minutes","location_max_minutes"):
         result.pop(key,None)
+    result["profiles"]=[migrate_profile(p) for p in result.get("profiles",[])]
     return result
 
 def migrate(cfg):
@@ -59,8 +61,8 @@ def allowed_record(record, recipient_id):
 
 def recipient_config(cfg, profile, recipient):
     """Render only records explicitly eligible for this delivery."""
-    result = {**cfg, **profile, **recipient}
-    result["title"] = profile["title"]
+    effective=effective_profile(profile,recipient["id"])
+    result = {**cfg, **recipient, **effective}
     for kind in KINDS:
         result[kind] = [r for r in cfg[kind] if allowed_record(r, recipient["id"])]
     return result
@@ -148,11 +150,13 @@ def normalize_recipient(value, existing, has_service):
 
 def normalize_profile(value, existing, recipient_ids):
     ident = _identity(value,existing)
+    value=migrate_profile(value)
     basic = normalize_section("basic",section_view("basic",value))
-    modules = normalize_section("modules",{"module_order":value["module_order"],"modules":value["modules"]})
-    return dict(id=ident,name=_name(value),enabled=flag(value,"enabled"),
+    result=dict(id=ident,name=_name(value),enabled=flag(value,"enabled"),
         recipient_ids=members(value,"recipient_ids",recipient_ids),
-        weather_fields=members(value,"weather_fields",WEATHER_FIELDS),**basic,**modules)
+        valid_minutes=validity(value["valid_minutes"]),**basic,**normalize_content(value))
+    result["recipient_overrides"]=normalize_overrides(value["recipient_overrides"],result)
+    return result
 
 def normalize_collection(kind, values, cfg, has_service):
     if not isinstance(values,list) or len(values)>100 or any(not isinstance(v,dict) for v in values):
@@ -176,7 +180,8 @@ def collection_changes(kind, result, cfg):
     changes={kind:result}
     if kind=="recipients":
         ids={r["id"] for r in result}
-        changes["profiles"]=[dict(p,recipient_ids=[i for i in p["recipient_ids"] if i in ids]) for p in cfg["profiles"]]
+        changes["profiles"]=[dict(p,recipient_ids=[i for i in p["recipient_ids"] if i in ids],
+            recipient_overrides={i:v for i,v in p.get("recipient_overrides",{}).items() if i in ids}) for p in cfg["profiles"]]
         for key in KINDS:
             changes[key]=[dict(r,**normalize_audience(dict(r,recipient_ids=[i for i in r.get("recipient_ids",[]) if i in ids]),ids)) for r in cfg[key]]
     else:

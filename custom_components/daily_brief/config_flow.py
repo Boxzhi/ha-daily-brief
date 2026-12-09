@@ -9,8 +9,8 @@ from .const import DOMAIN, MODULES, WEATHER_FIELDS, settings
 from .record_config import (RecordValidationError, module_selection, normalize_modules,
                             normalize_records, record_view)
 
-MODULE_LABELS=dict(zip(MODULES,["日期及星期","天气信息","天气异常提醒","生活建议","纪念日","生日提醒","成长记录"]))
-FIELD_LABELS=dict(zip(WEATHER_FIELDS,["当前天气","今日预报","体感温度","湿度","风向风力","降雨提醒","降温提醒","PM2.5异常","紫外线异常","能见度异常","日出日落"]))
+MODULE_LABELS=dict(zip(MODULES,["日期及星期","天气信息","天气异常提醒","生活建议","纪念日","生日提醒","成长记录","自定义内容"]))
+FIELD_LABELS=dict(zip(WEATHER_FIELDS,["当前天气","今日预报","体感温度","湿度","风向风力","降雨提醒","降温提醒","PM2.5异常","紫外线异常","能见度异常","日出日落","今日剩余天气","明日天气","未来24小时","空气质量","官方气象预警","分钟降水","明日降温","明日降水"]))
 WEEK_LABELS={str(i):f"星期{'一二三四五六日'[i]}" for i in range(7)}
 
 def choices(values,multiple=False):
@@ -67,7 +67,7 @@ def module_selector():
     })
 
 class DailyBriefConfigFlow(config_entries.ConfigFlow,domain=DOMAIN):
-    VERSION=3
+    VERSION=4
     async def async_step_user(self,user_input=None):
         await self.async_set_unique_id(DOMAIN)
         self._abort_if_unique_id_configured()

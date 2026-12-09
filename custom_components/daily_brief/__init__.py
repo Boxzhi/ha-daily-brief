@@ -16,11 +16,11 @@ async def async_setup(hass,config):
     return True
 
 async def async_migrate_entry(hass,entry):
-    if entry.version>3:
+    if entry.version>4:
         return False
-    if entry.version<3:
+    if entry.version<4:
         cfg=migrate(settings(entry))
-        hass.config_entries.async_update_entry(entry,options=cfg,version=3)
+        hass.config_entries.async_update_entry(entry,options=cfg,version=4)
     return True
 
 async def async_setup_entry(hass:HomeAssistant,entry:ConfigEntry):
@@ -53,8 +53,12 @@ async def reload_entry(hass,entry):
     await hass.config_entries.async_reload(entry.entry_id)
 
 async def async_unload_entry(hass,entry):
-    if not await hass.config_entries.async_unload_platforms(entry,PLATFORMS):
-        return False
+    runtime=hass.data[DOMAIN][entry.entry_id]
+    runtime.closing=True
+    async with runtime.lock:
+        if not await hass.config_entries.async_unload_platforms(entry,PLATFORMS):
+            runtime.closing=False
+            return False
     hass.services.async_remove(DOMAIN,"generate")
     hass.services.async_remove(DOMAIN,"send")
     hass.data[DOMAIN].pop(entry.entry_id,None)
