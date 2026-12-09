@@ -72,7 +72,10 @@ def hourly_line(label, rows):
     times=[stamp(r.get("time")) for r in rows]
     if not temps or not all(times): return None
     # Explicit interval and sample count: do not claim complete coverage.
-    conditions=list(dict.fromkeys(r.get("text") for r in rows if r.get("text")))
+    conditions=[]
+    for row in rows:
+        condition=row.get("text")
+        if condition and (not conditions or conditions[-1]!=condition): conditions.append(condition)
     return f"{label}（{times[0]:%m-%d %H:%M}～{times[-1]:%m-%d %H:%M}，{len(rows)}小时预报点）："+("转".join(conditions)+" " if conditions else "")+f"{fmt(min(temps))}～{fmt(max(temps))}℃"
 
 
@@ -126,7 +129,8 @@ def weather_sections(w, cfg):
         rain_parts = []
         for title, key in (("白天","daytime_probability"),("夜间","nighttime_probability")):
             rain = d.get(key)
-            if local_now and title=="白天" and local_now.hour>=19: continue
+            sunset_at=stamp(d.get("sunset"))
+            if local_now and title=="白天" and sunset_at and local_now>=sunset_at: continue
             if num(rain) and rain >= 60:
                 rain_parts.append(f"{title} {fmt(rain)}%")
         if rain_parts:
@@ -143,7 +147,8 @@ def weather_sections(w, cfg):
                 except (ValueError,TypeError): continue
                 if t and local_now<=t<=local_now+timedelta(hours=2) and isfinite(amount) and amount>0: points.append(t)
         if points:
-            alerts.append("☔ 未来两小时内预计有降水（"+min(points).strftime("%H:%M")+"起的预报点）")
+            minutes=max(0,int((min(points)-local_now).total_seconds()/60))
+            alerts.append(f"☔ 未来两小时内预计有降水（约{minutes}分钟后的预报点）")
             if "出门带伞" not in advice: advice.append("出门带伞")
     next_hi=tomorrow.get("temperature")
     if "tomorrow_cooling" in fields and num(hi) and num(next_hi) and hi-next_hi>=5:
@@ -163,12 +168,14 @@ def weather_sections(w, cfg):
     pm = w.get("pm2_5")
     if "air" in fields and num(pm) and pm > 75: alerts.append(f"😷 PM2.5 浓度偏高（{fmt(pm)} μg/m³）")
     if set(fields)&{"today","cooling","tomorrow_cooling"} and num(hi) and num(lo) and hi-lo >= 10: advice.append("早晚温差较大，适时增减衣物")
-    if len(basic)==1: basic=[]
+    if len(basic)==1:
+        display_fields={"current","today","feels_like","humidity","wind","sun","remaining","tomorrow","next24","air_quality"}
+        basic=["天气暂时无法获取"] if set(fields)&display_fields and w.get("errors") else []
     return basic, alerts, ["，".join(advice) + "。"] if advice else []
 
 def render(today, weather, cfg):
     basic, alerts, advice = weather_sections(weather, cfg)
-    if weather and weather.get("weather_date",today.isoformat())!=today.isoformat():
+    if basic and weather and weather.get("local_time_known",True) and weather.get("weather_date",today.isoformat())!=today.isoformat():
         basic.insert(1,"当地天气日期："+weather["weather_date"])
     blocks = {
         "date": [f"{today.month}月{today.day}日 · 星期{'一二三四五六日'[today.weekday()]}"],

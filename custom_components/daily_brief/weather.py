@@ -24,6 +24,7 @@ def normalize_weather(result, today, place, now=None):
     hourly=data.get("hourly",[])
     stamp=timestamp(current.get("time")) or next((t for row in daily if (t:=timestamp(row.get("time")))),None) or next((t for row in hourly if (t:=timestamp(row.get("time")))),None)
     # Production uses actual target-local time; explicit test dates remain deterministic.
+    # Without target-local forecast timestamps, keep absolute time only for relative checks.
     local_now=now.astimezone(stamp.tzinfo) if now is not None and stamp else now
     day=local_now.date() if local_now else (local_date(current.get("time")) or (local_date(daily[0].get("time")) if daily else None) or today)
     current=current if local_date(current.get("time"))==day else {}
@@ -41,7 +42,7 @@ def normalize_weather(result, today, place, now=None):
     if not any((current,forecast,tomorrow,future,air,"alerts" in data,data.get("minutely"))):
         return None
     return {"source":"qweather","weather_date":day.isoformat(),"place":place,
-            "local_time":local_now.isoformat() if local_now else None,
+            "local_time":local_now.isoformat() if local_now else None,"local_time_known":bool(stamp),
             "current":current,"today":forecast,"tomorrow":tomorrow,"previous":{},
             "hourly":[row for _,row in future],"minutely":data.get("minutely",{}),
             "pm2_5":air.get("pm2_5"),"aqi":air.get("aqi"),
@@ -55,7 +56,7 @@ async def shared_client(hass):
     return get_client(hass)
 
 
-async def fetch_weather(hass, cfg, today, *, now=None):
+async def fetch_weather(hass, cfg, today, *, now=None, clock=None):
     latitude = hass.config.latitude if cfg["use_home"] else cfg["latitude"]
     longitude = hass.config.longitude if cfg["use_home"] else cfg["longitude"]
     place = cfg.get("place") or (hass.config.location_name if cfg["use_home"] else "当地")
@@ -74,7 +75,7 @@ async def fetch_weather(hass, cfg, today, *, now=None):
         if "minutely" in fields and set(modules)&{"alerts","advice"}: parts.append("minutely")
         if not parts: return None
         response=await client.weather(latitude,longitude,parts=parts)
-        weather=normalize_weather(response,today,place,now)
+        weather=normalize_weather(response,today,place,clock() if clock else now)
         if not weather:
             return None
         if "cooling" in fields and ("alerts" in modules or "advice" in modules):

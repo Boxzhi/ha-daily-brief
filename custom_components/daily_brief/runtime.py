@@ -13,7 +13,7 @@ from .notification_catalog import device_route, blocked_action, GENERIC_ACTIONS
 from .const import DOMAIN, settings
 from .formatter import render
 from .notification_format import preview_text
-from .schedule import effective_profile, schedule_signature, due, schedule_window, delivery_deadline
+from .schedule import effective_profile, schedule_signature, due, schedule_window, delivery_deadline, terminal_attempt
 from .weather import fetch_weather
 from .profiles import migrate, profile_for, targets_for, recipient_config, LEGACY, DEFAULT_PROFILE, LOCATION_MAX_MINUTES
 
@@ -28,6 +28,10 @@ class BriefRuntime:
         self.status="idle"
         self._previews={}
         self.closing=False
+        self._active=set()
+        self._inflight=set()
+        self._save_lock=asyncio.Lock()
+        self._slots=asyncio.Semaphore(8)
 
     @property
     def cfg(self): return migrate(settings(self.entry))
@@ -52,7 +56,15 @@ class BriefRuntime:
         self.meta["status"]=self.status
         self.prune()
         self.sync_schedules(self.cfg,dt_util.now())
-        await self.store.async_save(self.meta)
+        await self.save_meta()
+
+    async def save_meta(self):
+        async with self._save_lock:
+            await self.store.async_save(deepcopy(self.meta))
+
+    async def drain(self):
+        tasks=[t for t in self._active if t is not asyncio.current_task()]
+        if tasks: await asyncio.gather(*tasks,return_exceptions=True)
 
     @staticmethod
     def key(profile,recipient,day): return f"{profile}|{recipient}|{day}"
@@ -80,7 +92,7 @@ class BriefRuntime:
                 # activate a newly customized or newly created task.
                 since=record.get("since") if record.get("signature")==signature else None
                 if not since:
-                    since=now.replace(hour=0,minute=0,second=0,microsecond=0).isoformat() if initial and profile["id"]==DEFAULT_PROFILE and not profile.get("recipient_overrides") and self.meta.get("history") else now.isoformat()
+                    since=now.replace(hour=0,minute=0,second=0,microsecond=0).isoformat() if initial and (self.meta.get("history") or self.meta.get("attempts")) else now.isoformat()
                 seen[key]={"signature":signature,"since":since}
         self.meta["schedule_seen"]=seen
         cutoff=(now.date()-timedelta(days=2)).isoformat()
@@ -110,29 +122,31 @@ class BriefRuntime:
                 return dict(use_home=False,latitude=lat,longitude=lon,place=recipient.get("place") or state.attributes.get("friendly_name","当地"))
         return fixed(recipient.get("fallback_mode","home"),fallback=True)
 
-    async def weather(self,cfg,profile,recipient,today):
+    async def weather(self,cfg,profile,recipient,today,*,loc=None):
         if not set(profile["modules"]) & {"weather","alerts","advice"}: return None
-        loc=self.location(cfg,recipient)
         if loc is None: return None
         lat=self.hass.config.latitude if loc["use_home"] else loc["latitude"]
         lon=self.hass.config.longitude if loc["use_home"] else loc["longitude"]
         if lat is None or lon is None: return None
         return await fetch_weather(self.hass,{**cfg,**loc,"modules":profile["modules"],
-                                               "weather_fields":profile["weather_fields"]},today,now=dt_util.now())
+                                               "weather_fields":profile["weather_fields"]},today,clock=dt_util.now)
 
     async def generate_one(self,cfg,profile,recipient):
         today=dt_util.now().date()
         merged=recipient_config(cfg,profile,recipient)
         effective=effective_profile(profile,recipient["id"])
-        weather=await self.weather(cfg,effective,recipient,today)
-        if self.location(cfg,recipient) is None:
+        loc=self.location(cfg,recipient)
+        weather=await self.weather(cfg,effective,recipient,today,loc=loc)
+        if loc is None:
             merged["modules"]=[k for k in merged["modules"] if k not in ("weather","alerts","advice")]
         message=render(today,weather,merged)
         self.meta["last_generated"]=dt_util.now().isoformat()
-        await self.store.async_save(self.meta)
+        await self.save_meta()
         async_dispatcher_send(self.hass,self.signal)
         brief=dict(title=effective["title"],message=message,recipient_id=recipient["id"],profile_id=profile["id"])
         brief["preview_text"]=preview_text(brief,recipient)
+        brief["generated_date"]=today.isoformat()
+        brief["weather_failed"]=weather is None and loc is not None and bool(set(merged["modules"]) & {"weather","alerts","advice"})
         return brief
 
     async def generate(self,profile_id=None,recipient_id=None):
@@ -150,10 +164,20 @@ class BriefRuntime:
         return messages[0] if len(messages)==1 else {"messages":messages}
 
     async def preview(self,profile_id=None,recipient_id=None):
+        task=asyncio.current_task()
+        self._active.add(task)
+        try:
+            return await self._preview(profile_id,recipient_id)
+        finally:
+            self._active.discard(task)
+
+    async def _preview(self,profile_id=None,recipient_id=None):
         async with self.lock:
             if self.closing: raise HomeAssistantError("集成正在重载")
             cfg=self.cfg
+            day=dt_util.now().date()
             result=await self.generate(profile_id,recipient_id)
+            if day!=dt_util.now().date(): raise HomeAssistantError("日期已变化，请重新生成")
             if self.closing or cfg!=self.cfg: raise HomeAssistantError("配置已变更，请重新生成")
             if "messages" not in result and result.get("recipient_id"):
                 now=monotonic()
@@ -161,7 +185,7 @@ class BriefRuntime:
                 while len(self._previews)>=32:
                     self._previews.pop(next(iter(self._previews)))
                 token=uuid4().hex
-                self._previews[token]=(now,deepcopy(cfg),dt_util.now().date(),deepcopy(result))
+                self._previews[token]=(now,deepcopy(cfg),day,deepcopy(result))
                 result["preview_id"]=token
             return result
 
@@ -213,10 +237,12 @@ class BriefRuntime:
         await self.hass.services.async_call(domain,service,data,target=target,blocking=True)
 
     async def send(self,automatic=False,profile_id=None,recipient_id=None,preview_id=None,trigger_at=None):
-        async with self.lock:
-            if self.closing:
-                if automatic: return
-                raise HomeAssistantError("集成正在重载")
+        if self.closing:
+            if automatic: return
+            raise HomeAssistantError("集成正在重载")
+        task=asyncio.current_task()
+        self._active.add(task)
+        try:
             cfg=self.cfg
             profile=profile_for(cfg,profile_id)
             if not profile or not profile["enabled"]:
@@ -224,99 +250,127 @@ class BriefRuntime:
                 raise HomeAssistantError("Notification profile is disabled or missing")
             recipients=targets_for(cfg,profile,recipient_id)
             if not recipients:
-                self.changed("not_configured")
-                if not automatic: raise HomeAssistantError("Configure an enabled recipient first")
-                return
+                if automatic: return
+                raise HomeAssistantError("Configure an enabled recipient first")
+            if any(r.get("legacy") for r in recipients) and len(recipients)>1:
+                raise HomeAssistantError("Legacy broadcast target cannot be combined with personal recipients")
             prepared=self.consume_preview(preview_id,cfg,profile,recipients) if preview_id and not automatic else None
             now=dt_util.now()
             if automatic and trigger_at and trigger_at.date()!=now.date(): return
             self.sync_schedules(cfg,now)
-            day=now.date().isoformat()
-            results=[]
-            if any(r.get("legacy") for r in recipients) and len(recipients)>1:
-                raise HomeAssistantError("Legacy broadcast target cannot be combined with personal recipients")
             self.prune()
-            for recipient in recipients:
-                key=self.key(profile["id"],recipient["id"],day)
-                # Preserve old broadcast's daily attempt on migration day, even after splitting the group.
-                if automatic and (key in self.meta["attempts"] or (profile["id"]==DEFAULT_PROFILE and self.meta.get("attempt_day")==day)):
-                    continue
-                effective=effective_profile(profile,recipient["id"])
-                if automatic:
-                    record=self.meta["schedule_seen"].get(self.key(profile["id"],recipient["id"],"schedule"),{})
-                    since=dt_util.parse_datetime(record.get("since",""))
-                    if not cfg["global_auto"] or not since or not due(effective,trigger_at or dt_util.now(),since): continue
-                    failure=self.meta["generation_failures"].get(key,{})
-                    if failure.get("count",0)>=3 or (failure.get("time") and (dt_util.now()-dt_util.parse_datetime(failure["time"])).total_seconds()<300): continue
-                try:
-                    brief=prepared if prepared is not None else await self.generate_one(cfg,profile,recipient)
-                    if not brief["message"]: raise HomeAssistantError("No enabled message content")
-                    if not self.hass.services.has_service(*(recipient["notification_action"].split(".",1) if recipient["channel"] in ("script","action") else ("notify","send_message"))):
-                        raise HomeAssistantError("Notification action is unavailable")
-                except Exception:
-                    record=dict(profile_id=profile["id"],recipient_id=recipient["id"],time=dt_util.now().isoformat(),automatic=automatic,status="generation_failed")
-                    self.meta["history"].append(record)
-                    results.append(record)
-                    if automatic:
-                        self.meta["generation_failures"][key]={"count":failure.get("count",0)+1,"time":dt_util.now().isoformat()}
-                        await self.store.async_save(self.meta)
-                    continue
-                event_key=f"daily_brief|{key}" if automatic else f"daily_brief|manual|{uuid4().hex}"
-                if self.closing or self.cfg!=cfg:
-                    if not automatic: raise HomeAssistantError("配置已变更，请重新生成")
-                    break
-                if automatic:
-                    fresh_now=dt_util.now()
-                    if fresh_now.date()!=now.date():
-                        continue
-                    deadline=delivery_deadline(effective,fresh_now)
-                    ttl=int((deadline-fresh_now).total_seconds())
-                    if ttl<=0: continue
-                    ttl=min(86400,ttl)
-                else:
-                    ttl=(effective.get("valid_minutes") or 180)*60
-                # Record an attempt before external dispatch; never auto-retry ambiguous results.
-                if automatic: self.meta["attempts"][key]="sending"
-                record=dict(profile_id=profile["id"],recipient_id=recipient["id"],time=dt_util.now().isoformat(),automatic=automatic,status="sending",trigger=("catchup" if automatic and (dt_util.now()-schedule_window(effective,now)[0]).total_seconds()>=60 else "automatic" if automatic else "manual"),scheduled_time=effective["send_time"])
-                self.meta["history"].append(record)
-                self.changed("sending")
-                await self.store.async_save(self.meta)
-                if self.closing or self.cfg!=cfg:
-                    status="cancelled"
-                else:
-                    try:
-                        await self.deliver(brief,recipient,event_key,ttl)
-                    except Exception as exc:
-                        status="delivery_unknown"
-                        _LOGGER.warning("Daily Brief notification action failed (%s)",type(exc).__name__)
-                    else:
-                        status="dispatched"
-                        self.meta["last_dispatched"]=dt_util.now().isoformat()
-                if automatic: self.meta["attempts"][key]=status
-                record["status"]=status
-                results.append(record)
-                self.changed(status)
-                self.prune()
-                await self.store.async_save(self.meta)
+            # Preserve explicit order of results without serializing network calls.
+            rows=await asyncio.gather(*(self.dispatch_one(cfg,profile,r,automatic,prepared,now.date()) for r in recipients),return_exceptions=True)
+            results=[]
+            for row in rows:
+                if isinstance(row,Exception):
+                    _LOGGER.warning("Daily Brief task failed (%s)",type(row).__name__)
+                    if not automatic and len(recipients)==1: raise row
+                elif row is not None:
+                    results.append(row)
             if results:
-                self.prune()
                 statuses={r["status"] for r in results}
                 self.changed(next(iter(statuses)) if len(statuses)==1 else "partial")
-                await self.store.async_save(self.meta)
-            return {"status":self.status,"results":results}
+                self.prune()
+                await self.save_meta()
+            return {"status":self.status if results else "not_dispatched","results":results}
+        finally:
+            self._active.discard(task)
+
+    async def dispatch_one(self,cfg,profile,recipient,automatic,prepared,day):
+        key=self.key(profile["id"],recipient["id"],day.isoformat())
+        if automatic and key in self._inflight: return
+        if automatic: self._inflight.add(key)
+        try:
+            async with self._slots:
+                return await self._dispatch_one(cfg,profile,recipient,automatic,prepared,day,key)
+        finally:
+            if automatic: self._inflight.discard(key)
+
+    async def _dispatch_one(self,cfg,profile,recipient,automatic,prepared,day,key):
+        now=dt_util.now()
+        if self.closing or self.cfg!=cfg or now.date()!=day:
+            if automatic: return
+            raise HomeAssistantError("配置或日期已变化，请重新生成")
+        effective=effective_profile(profile,recipient["id"])
+        since=None
+        failure={}
+        deadline=None
+        if automatic:
+            if terminal_attempt(self.meta["attempts"].get(key)) or (profile["id"]==DEFAULT_PROFILE and self.meta.get("attempt_day")==day.isoformat()):
+                return
+            schedule=self.meta["schedule_seen"].get(self.key(profile["id"],recipient["id"],"schedule"),{})
+            since=dt_util.parse_datetime(schedule.get("since",""))
+            # Admission uses actual time, not the old tick timestamp.
+            if not cfg["global_auto"] or not since or not due(effective,now,since): return
+            failure=self.meta["generation_failures"].get(key,{})
+            if failure.get("count",0)>=3 or (failure.get("time") and (now-dt_util.parse_datetime(failure["time"])).total_seconds()<300): return
+            deadline=delivery_deadline(effective,now)
+        trigger="catchup" if automatic and (now-schedule_window(effective,now)[0]).total_seconds()>=60 else "automatic" if automatic else "manual"
+        record=dict(profile_id=profile["id"],recipient_id=recipient["id"],time=now.isoformat(),automatic=automatic,trigger=trigger,scheduled_time=effective["send_time"])
+        async def finish(status,terminal=False):
+            record["status"]=status
+            self.meta["history"].append(record)
+            if automatic and terminal: self.meta["attempts"][key]=status
+            await self.save_meta()
+            return record
+        try:
+            brief=prepared if prepared is not None else await self.generate_one(cfg,profile,recipient)
+            if not brief["message"]:
+                if brief.get("weather_failed"):
+                    raise HomeAssistantError("Weather data unavailable")
+                return await finish("skipped_empty",terminal=True)
+            if not self.hass.services.has_service(*(recipient["notification_action"].split(".",1) if recipient["channel"] in ("script","action") else ("notify","send_message"))):
+                raise HomeAssistantError("Notification action is unavailable")
+        except Exception:
+            if automatic:
+                self.meta["generation_failures"][key]={"count":failure.get("count",0)+1,"time":dt_util.now().isoformat()}
+            return await finish("generation_failed")
+        if self.closing or self.cfg!=cfg or dt_util.now().date()!=day:
+            return await finish("cancelled")
+        if automatic and (deadline-dt_util.now()).total_seconds()<1:
+            return await finish("expired_before_dispatch")
+        event_key=f"daily_brief|{key}" if automatic else f"daily_brief|manual|{uuid4().hex}"
+        # Persist uncertain state before contacting transport.
+        if automatic: self.meta["attempts"][key]="sending"
+        record["status"]="sending"
+        self.meta["history"].append(record)
+        self.changed("sending")
+        await self.save_meta()
+        now=dt_util.now()
+        ttl=int((deadline-now).total_seconds()) if automatic else (effective.get("valid_minutes") or 180)*60
+        if self.closing or self.cfg!=cfg or now.date()!=day:
+            status="cancelled"
+        elif ttl<1:
+            status="expired_before_dispatch"
+        else:
+            try:
+                await self.deliver(brief,recipient,event_key,min(ttl,86400))
+            except Exception as exc:
+                status="delivery_unknown"
+                _LOGGER.warning("Daily Brief notification action failed (%s)",type(exc).__name__)
+            else:
+                status="dispatched"
+                self.meta["last_dispatched"]=dt_util.now().isoformat()
+        if automatic: self.meta["attempts"][key]=status
+        record["status"]=status
+        self.changed(status)
+        await self.save_meta()
+        return record
 
     async def tick(self,now=None,*,startup=False):
         if self.closing: return
         cfg=self.cfg
         now=now or dt_util.now()
         if not cfg["global_auto"]: return
-        # send() rechecks current configuration, actual time and persistent ledger under lock.
+        candidates=[]
         for profile in cfg["profiles"]:
             if not profile["enabled"] or not profile["auto"]: continue
             for recipient in targets_for(cfg,profile):
                 effective=effective_profile(profile,recipient["id"])
-                if not effective["auto"] or str(now.weekday()) not in effective["weekdays"]: continue
                 key=self.key(profile["id"],recipient["id"],now.date().isoformat())
-                if key in self.meta["attempts"]: continue
+                if terminal_attempt(self.meta["attempts"].get(key)) or key in self._inflight: continue
                 if due(effective,now,now.replace(hour=0,minute=0,second=0,microsecond=0)):
-                    await self.send(automatic=True,profile_id=profile["id"],recipient_id=recipient["id"],trigger_at=now)
+                    candidates.append((profile["id"],recipient["id"]))
+        if candidates:
+            await asyncio.gather(*(self.send(automatic=True,profile_id=p,recipient_id=r,trigger_at=now) for p,r in candidates),return_exceptions=True)

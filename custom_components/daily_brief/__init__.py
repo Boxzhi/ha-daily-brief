@@ -60,6 +60,7 @@ async def reload_entry(hass,entry):
 async def async_unload_entry(hass,entry):
     runtime=hass.data[DOMAIN][entry.entry_id]
     runtime.closing=True
+    await runtime.drain()
     async with runtime.lock:
         if not await hass.config_entries.async_unload_platforms(entry,PLATFORMS):
             runtime.closing=False

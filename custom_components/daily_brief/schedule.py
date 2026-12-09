@@ -75,11 +75,11 @@ def schedule_signature(cfg,profile,recipient):
 
 
 def schedule_window(profile, now):
-    """Times are HA-local; minute boundary inclusive, never across midnight."""
+    """Start minute allowed; catchup deadline is exclusive, never across midnight."""
     day=now.date()
     start=datetime.combine(day,time.fromisoformat(profile["send_time"]),now.tzinfo)
     minute_end=start+timedelta(minutes=1)
-    end=(datetime.combine(day,time.fromisoformat(profile["catchup_until"]),now.tzinfo)+timedelta(minutes=1)
+    end=(max(minute_end,datetime.combine(day,time.fromisoformat(profile["catchup_until"]),now.tzinfo))
          if profile["catchup"] else minute_end)
     end=min(end,datetime.combine(day+timedelta(days=1),time.min,now.tzinfo))
     # datetime comparisons use UTC for DST fold safety.
@@ -95,6 +95,11 @@ def due(profile,now,active_since):
     if utc(start).astimezone(now.tzinfo).replace(tzinfo=None)!=start.replace(tzinfo=None):
         return False
     return utc(active_since)<=utc(start) and utc(start)<=utc(now)<utc(end)
+
+
+def terminal_attempt(value):
+    """Cancelled/expired-before-call are known not to have been dispatched."""
+    return value is not None and value not in ("cancelled","expired_before_dispatch")
 
 
 def delivery_deadline(profile,now):

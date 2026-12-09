@@ -49,15 +49,15 @@ jobs:
         with:
           category: integration
           ignore: brands
-  release_v030:
-    name: Release v0.3.0
+  release_v031:
+    name: Release v0.3.1
     needs: [tests, ui_schema, browser_ui, hassfest, hacs]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     permissions:
       contents: write
     concurrency:
-      group: daily-brief-release-v0.3.0
+      group: daily-brief-release-v0.3.1
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
@@ -72,12 +72,12 @@ jobs:
         run: |
           set -euo pipefail
           version=$(python -c 'import json; print(json.load(open("custom_components/daily_brief/manifest.json"))["version"])')
-          if [[ "$version" != "0.3.0" ]]; then
+          if [[ "$version" != "0.3.1" ]]; then
             echo "Only the target version is eligible for this job."
             exit 0
           fi
-          if gh release view v0.3.0 >/dev/null 2>&1; then
+          if gh release view v0.3.1 >/dev/null 2>&1; then
             echo "Release already exists."
             exit 0
           fi
-          gh release create v0.3.0 --target "$RELEASE_COMMIT" --title "Daily Brief v0.3.0" --notes "Independent per-recipient schedules and content, expanded weather fields and plain text modules. CI passed; HA upgrade verification pending."
+          gh release create v0.3.1 --target "$RELEASE_COMMIT" --title "Daily Brief v0.3.1" --notes "Stability fixes: independent dispatch, strict deadlines, reload recovery, preview guards, forecast rendering and editor regression. CI passed; live HA verification pending."
