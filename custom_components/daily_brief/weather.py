@@ -50,6 +50,21 @@ def normalize_weather(result, today, place, now=None):
             "attribution":result.get("attribution",[])}
 
 
+def requested_parts(cfg):
+    fields = cfg["weather_fields"]
+    modules = cfg["modules"]
+    parts=[]
+    display="weather" in modules
+    reminders=bool(set(modules)&{"alerts","advice"})
+    if (display and set(fields)&{"current","feels_like","humidity","wind"}) or (reminders and "visibility" in fields): parts.append("current")
+    if (display and set(fields)&{"today","sun","tomorrow"}) or (reminders and set(fields)&{"today","rain","cooling","uv","tomorrow_cooling","tomorrow_rain"}): parts.append("daily")
+    if display and set(fields)&{"remaining","next24"}: parts.append("hourly")
+    if "alerts" in modules and "official_alerts" in fields: parts.append("alerts")
+    if ("air_quality" in fields and display) or ("air" in fields and "alerts" in modules): parts.append("air")
+    if "minutely" in fields and set(modules)&{"alerts","advice"}: parts.append("minutely")
+    return parts
+
+
 async def shared_client(hass):
     # Optional integration: retain date/family notifications if weather is not installed.
     from custom_components.qweather_service import get_client
@@ -64,15 +79,7 @@ async def fetch_weather(hass, cfg, today, *, now=None, clock=None):
         client = await shared_client(hass)
         fields = cfg["weather_fields"]
         modules = cfg["modules"]
-        parts=[]
-        display="weather" in modules
-        reminders=bool(set(modules)&{"alerts","advice"})
-        if (display and set(fields)&{"current","feels_like","humidity","wind"}) or (reminders and "visibility" in fields): parts.append("current")
-        if (display and set(fields)&{"today","sun","tomorrow"}) or (reminders and set(fields)&{"today","rain","cooling","uv","tomorrow_cooling","tomorrow_rain"}): parts.append("daily")
-        if display and set(fields)&{"remaining","next24"}: parts.append("hourly")
-        if "alerts" in modules and "official_alerts" in fields: parts.append("alerts")
-        if ("air_quality" in fields and display) or ("air" in fields and "alerts" in modules): parts.append("air")
-        if "minutely" in fields and set(modules)&{"alerts","advice"}: parts.append("minutely")
+        parts=requested_parts(cfg)
         if not parts: return None
         response=await client.weather(latitude,longitude,parts=parts)
         weather=normalize_weather(response,today,place,clock() if clock else now)

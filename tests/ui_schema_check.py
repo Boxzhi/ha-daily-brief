@@ -247,3 +247,43 @@ def test_dispatch_rechecks_clock_and_empty_message_skips():
             assert len(runtime.meta["history"])==1
             hass.services.async_call.assert_not_awaited()
     asyncio.run(run())
+
+
+def test_persisted_cancel_before_transport_and_ttl_recheck():
+    import asyncio
+    from datetime import datetime,timedelta,timezone
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock,patch
+    from custom_components.daily_brief.runtime import BriefRuntime
+    from custom_components.daily_brief.profiles import migrate
+    from custom_components.daily_brief.const import DEFAULTS
+    async def run():
+        cfg=migrate(DEFAULTS)
+        profile=cfg["profiles"][0]
+        profile.update(recipient_ids=["a"],modules=["custom"],custom_text="测试",catchup_until="07:30:00")
+        cfg["recipients"]=[dict(id="a",name="a",enabled=True,channel="script",notification_action="script.example",target_field="recipient",target_value="a",ttl_field="ttl_seconds")]
+        entry=SimpleNamespace(entry_id="test",data={},options=cfg)
+        hass=SimpleNamespace(services=SimpleNamespace(has_service=lambda *a:True,async_call=AsyncMock()))
+        first=datetime(2026,12,9,7,27,tzinfo=timezone(timedelta(hours=8)))
+        with patch("custom_components.daily_brief.runtime.Store") as storage,patch("custom_components.daily_brief.runtime.async_dispatcher_send"),patch("custom_components.daily_brief.runtime.dt_util.now",return_value=first-timedelta(minutes=1)) as clock:
+            storage.return_value.async_load=AsyncMock(return_value={})
+            storage.return_value.async_save=AsyncMock()
+            runtime=BriefRuntime(hass,entry)
+            await runtime.load()
+            key=runtime.key(profile["id"],"a",first.date().isoformat())
+            async def save(meta):
+                if meta["attempts"].get(key)=="sending": runtime.closing=True
+            storage.return_value.async_save.side_effect=save
+            clock.return_value=first
+            await runtime.tick()
+            assert runtime.meta["attempts"][key]=="cancelled"
+            hass.services.async_call.assert_not_awaited()
+            runtime.closing=False
+            async def delay(meta):
+                if meta["attempts"].get(key)=="sending":
+                    clock.return_value=first+timedelta(minutes=2,seconds=30)
+            storage.return_value.async_save.side_effect=delay
+            await runtime.tick()
+            assert hass.services.async_call.await_args.args[2]["ttl_seconds"]==30
+            assert runtime.meta["attempts"][key]=="dispatched"
+    asyncio.run(run())

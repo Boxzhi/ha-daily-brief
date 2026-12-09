@@ -14,7 +14,7 @@ from .const import DOMAIN, settings
 from .formatter import render
 from .notification_format import preview_text
 from .schedule import effective_profile, schedule_signature, due, schedule_window, delivery_deadline, terminal_attempt
-from .weather import fetch_weather
+from .weather import fetch_weather, requested_parts
 from .profiles import migrate, profile_for, targets_for, recipient_config, LEGACY, DEFAULT_PROFILE, LOCATION_MAX_MINUTES
 
 _LOGGER = logging.getLogger(__name__)
@@ -136,8 +136,9 @@ class BriefRuntime:
         merged=recipient_config(cfg,profile,recipient)
         effective=effective_profile(profile,recipient["id"])
         loc=self.location(cfg,recipient)
-        weather=await self.weather(cfg,effective,recipient,today,loc=loc)
-        if loc is None:
+        needs_weather=bool(requested_parts(effective))
+        weather=await self.weather(cfg,effective,recipient,today,loc=loc) if needs_weather else None
+        if loc is None or not needs_weather:
             merged["modules"]=[k for k in merged["modules"] if k not in ("weather","alerts","advice")]
         message=render(today,weather,merged)
         self.meta["last_generated"]=dt_util.now().isoformat()
@@ -146,7 +147,7 @@ class BriefRuntime:
         brief=dict(title=effective["title"],message=message,recipient_id=recipient["id"],profile_id=profile["id"])
         brief["preview_text"]=preview_text(brief,recipient)
         brief["generated_date"]=today.isoformat()
-        brief["weather_failed"]=weather is None and loc is not None and bool(set(merged["modules"]) & {"weather","alerts","advice"})
+        brief["weather_failed"]=weather is None and loc is not None and needs_weather
         return brief
 
     async def generate(self,profile_id=None,recipient_id=None):
@@ -263,7 +264,9 @@ class BriefRuntime:
             rows=await asyncio.gather(*(self.dispatch_one(cfg,profile,r,automatic,prepared,now.date()) for r in recipients),return_exceptions=True)
             results=[]
             for row in rows:
-                if isinstance(row,Exception):
+                if isinstance(row,asyncio.CancelledError):
+                    if not automatic: raise row
+                elif isinstance(row,Exception):
                     _LOGGER.warning("Daily Brief task failed (%s)",type(row).__name__)
                     if not automatic and len(recipients)==1: raise row
                 elif row is not None:
@@ -315,7 +318,10 @@ class BriefRuntime:
             await self.save_meta()
             return record
         try:
-            brief=prepared if prepared is not None else await self.generate_one(cfg,profile,recipient)
+            async with asyncio.timeout(90):
+                brief=prepared if prepared is not None else await self.generate_one(cfg,profile,recipient)
+            if self.closing or self.cfg!=cfg or dt_util.now().date()!=day:
+                return await finish("cancelled")
             if not brief["message"]:
                 if brief.get("weather_failed"):
                     raise HomeAssistantError("Weather data unavailable")
@@ -345,7 +351,8 @@ class BriefRuntime:
             status="expired_before_dispatch"
         else:
             try:
-                await self.deliver(brief,recipient,event_key,min(ttl,86400))
+                async with asyncio.timeout(120):
+                    await self.deliver(brief,recipient,event_key,min(ttl,86400))
             except Exception as exc:
                 status="delivery_unknown"
                 _LOGGER.warning("Daily Brief notification action failed (%s)",type(exc).__name__)

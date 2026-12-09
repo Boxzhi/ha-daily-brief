@@ -112,3 +112,10 @@ def test_minutely_only_relative_time():
     assert not w["local_time_known"]
     cfg={**DEFAULTS,"modules":["alerts"],"weather_fields":["minutely"]}
     assert "约10分钟后" in render(now.date(),w,cfg)
+
+
+def test_no_weather_fields_no_provider_requests():
+    from daily_brief.weather import requested_parts
+    assert requested_parts({**DEFAULTS,"modules":["custom"],"weather_fields":DEFAULTS["weather_fields"]})==[]
+    assert requested_parts({**DEFAULTS,"modules":["weather"],"weather_fields":[]})==[]
+    assert requested_parts({**DEFAULTS,"modules":["alerts"],"weather_fields":["minutely"]})==["minutely"]
